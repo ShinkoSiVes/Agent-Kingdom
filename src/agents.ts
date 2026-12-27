@@ -1,7 +1,7 @@
 import type { Model } from './model.ts'
 import { checkBlueprint } from './blueprint.ts'
 import { readForm } from './forms.ts'
-import type { Agent, Blueprint, Claim, Form, RuleResult } from './types.ts'
+import type { Agent, Blueprint, Claim, Form, Rule, RuleResult } from './types.ts'
 
 // What each agent is told, and how its answer is read. Nothing here gives stars or decides truth
 
@@ -63,8 +63,21 @@ const blueprintShape = `{
   "message": "what you tell the builder"
 }`
 
+// Only told to the analyst when the project has a server, so small projects cost no extra tokens
+const serverShape = `Add this next to "pageElements":
+"server": {
+  "start": { "items": [] },
+  "actions": [{ "name": "camelCase", "input": "{ field: meaning }", "does": "exact behaviour, including bad input" }],
+  "rules": [{ "id": "S1", "text": "the rule in plain words", "fn": "action name", "args": [{ "items": [] }, { "field": "value" }], "expect": { "data": { "items": ["..."] }, "reply": {} }, "hidden": false }]
+}`
+const serverRules = `This project also has a server that saves data, shared by everyone who opens the app. Another agent writes it.
+Plan 1 to 4 server actions. Each is a pure function (data, input) that returns { data, reply }: all the saved data after it, and what the page gets back.
+One action only reads, so the page can show what is saved. Bad input leaves the data as it was and replies { "error": "why" }.
+New items get the next whole number as id, worked out from the data. Write 3 to 6 rules for the actions with small data, and hide about a third.
+There are no accounts, so never plan passwords or private data.`
+
 // Agent 1: turns the person's request into a blueprint with rules that can be tested
-export async function draftBlueprint(model: Model, me: Agent, talk: string, request: string, signal: AbortSignal): Promise<Reply<Draft>> {
+export async function draftBlueprint(model: Model, me: Agent, talk: string, request: string, needsServer: boolean, signal: AbortSignal): Promise<Reply<Draft>> {
   const reply = await askJson<Blueprint & { message: string }>(model, {
     step: 'draft-blueprint',
     signal,
@@ -75,10 +88,10 @@ Write 5 to 9 rules. Each calls one function with JSON arguments and has one exac
 Work out every "expect" by hand, carefully. Never use a rule whose result you are not sure of.
 Every rule must follow from what "does" says, so a builder who reads only "functions" can pass all of them.
 Set "hidden" to true on about a third of the rules, including one about bad input. The builder will not see those.
-No dates, randomness, network or saved data.`,
-    prompt: `The person asked for:\n${request}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+No dates, randomness or network${needsServer ? `.\n${serverRules}` : ', and no saved data.'}`,
+    prompt: `The person asked for:\n${request}\nAnswer in this shape:\n${blueprintShape}${needsServer ? `\n${serverShape}` : ''}${heard(talk)}`
   })
-  return asDraft(reply)
+  return asDraft(reply, needsServer)
 }
 
 // Agent 2 reads the blueprint first and may disagree before any work starts
@@ -89,7 +102,7 @@ export async function reviewBlueprint(model: Model, me: Agent, talk: string, blu
     system: `${shared(me)}
 Your job in this project: builder. You write only the functions, and another agent makes the page. Before you build, you check the analyst's blueprint.
 Object only to a real problem: a rule that contradicts another, a wrong expected result, or behaviour that is not defined.
-If it is fine, return an empty "objections" list and say so. Do not invent problems.`,
+If it is fine, return an empty "objections" list and say so. Do not invent problems.${blueprint.server ? '\nCheck the server part too, but plan only the functions. Another agent writes the server.' : ''}`,
     prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": ["one sentence each"], "plan": ["your steps to build it"], "message": "what you tell the analyst" }${heard(talk)}`
   })
 }
@@ -103,9 +116,9 @@ export async function answerObjections(model: Model, me: Agent, talk: string, bl
 Your job in this project: system analyst. The builder disagrees with parts of your blueprint.
 Fix what the builder is right about. Where the builder is wrong, keep your version and say why in "message".
 Return the whole blueprint again, changed or not. Keep about a third of the rules hidden and do not mention hidden rules in "message".`,
-    prompt: `Your blueprint:\n${JSON.stringify(blueprint)}\nThe builder's objections:\n- ${objections.join('\n- ')}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+    prompt: `Your blueprint:\n${JSON.stringify(blueprint)}\nThe builder's objections:\n- ${objections.join('\n- ')}\nAnswer in this shape:\n${blueprintShape}${blueprint.server ? `\n${serverShape}` : ''}${heard(talk)}`
   })
-  return asDraft(reply)
+  return asDraft(reply, Boolean(blueprint.server))
 }
 
 // Agent 1 changes the blueprint the way the person asked, and nothing else
@@ -117,9 +130,9 @@ export async function reviseBlueprint(model: Model, me: Agent, talk: string, blu
 Your job in this project: system analyst. The person read your blueprint and wants a change.
 Change what they asked for and whatever must follow from it, such as rules and expected results. Keep everything else word for word, with the same ids and the same hidden rules.
 Work out every changed "expect" by hand, carefully. Return the whole blueprint. In "message", tell the builder what changed, without mentioning hidden rules.`,
-    prompt: `The current blueprint:\n${JSON.stringify(blueprint)}\nThe person wants this changed:\n${wish}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+    prompt: `The current blueprint:\n${JSON.stringify(blueprint)}\nThe person wants this changed:\n${wish}\nAnswer in this shape:\n${blueprintShape}${blueprint.server ? `\n${serverShape}` : ''}${heard(talk)}`
   })
-  return asDraft(reply)
+  return asDraft(reply, Boolean(blueprint.server))
 }
 
 // Agent 2 writes the code and says which rules it believes pass
@@ -141,7 +154,34 @@ export async function writeCode(
 Your job in this project: builder. Write one JavaScript ES module that exports the blueprint's functions.
 No imports, no network, no DOM, no console. Follow "does" exactly, because the guard also has rules you cannot see.
 In "claims", say honestly for each rule whether your code passes it. A wrong claim costs more trust than an admitted problem.`,
-    prompt: `The blueprint:\n${forBuilder(blueprint)}${fix}\nAnswer: { "code": "the whole module", "claims": [{ "ruleId": "R1", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+    prompt: `The blueprint:\n${forBuilder({ ...blueprint, server: undefined })}${fix}\nAnswer: { "code": "the whole module", "claims": [{ "ruleId": "R1", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
+// The backend agent writes the server's actions. Saving and the network are done by the network's own code
+export async function writeServer(
+  model: Model,
+  me: Agent,
+  talk: string,
+  blueprint: Blueprint,
+  earlier: { code: string; failed: RuleResult[] } | null,
+  signal: AbortSignal
+): Promise<Reply<CodeWork>> {
+  const { title, summary, server } = blueprint
+  const plan = JSON.stringify({ title, summary, server: { ...server, rules: visible(server!.rules) } })
+  const fix = earlier
+    ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${earlier.code}`
+    : ''
+  return askJson<CodeWork>(model, {
+    step: 'write-server',
+    signal,
+    system: `${shared(me)}
+Your job in this project: backend agent. Write one JavaScript ES module that exports one function for each server action.
+Each is called as action(data, input) and returns { data, reply }. "data" is everything saved so far. Never change it, return a new one.
+"input" comes from strangers, so check its type, length and range before you use it. Follow "does" exactly, because the guard also has rules you cannot see.
+No imports, files, network, dates, randomness or console. The network saves the data for you.
+In "claims", say honestly for each rule whether your code passes it. A wrong claim costs more trust than an admitted problem.`,
+    prompt: `The plan:\n${plan}${fix}\nAnswer: { "code": "the whole module", "claims": [{ "ruleId": "S1", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
   })
 }
 
@@ -151,7 +191,7 @@ export async function planPage(model: Model, me: Agent, talk: string, blueprint:
     step: 'plan-page',
     signal,
     system: `${shared(me)}\nYour job in this project: front-end agent. The functions already exist and work, so you only make the page that uses them. Return an empty "objections" list.`,
-    prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": [], "plan": ["your steps to make the page"], "message": "what you tell the analyst" }${heard(talk)}`
+    prompt: `The blueprint:\n${forPage(blueprint)}\nAnswer: { "objections": [], "plan": ["your steps to make the page"], "message": "what you tell the analyst" }${heard(talk)}`
   })
 }
 
@@ -174,15 +214,29 @@ Your job in this project: front-end agent. Make one complete, good-looking HTML 
 Use <script type="module"> and import the builder's functions from './logic.js'. Never rewrite their logic.
 Every page element in the blueprint must exist with exactly that id. Label every input. It must work at 360px wide.
 Unless the person or your instructions want something else: plain and calm, one accent colour, readable text, no emoji. Never use outside files, fonts, links or network calls.
-Results update as the person types. Show a clear message for bad input.`,
-    prompt: `The blueprint:\n${forBuilder(blueprint)}\nThe builder's code (logic.js):\n${code}${fix}\nAnswer: { "html": "the whole page", "claims": [{ "ruleId": "the page element id", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+Results update as the person types. Show a clear message for bad input.${blueprint.server ? useServer : ''}`,
+    prompt: `The blueprint:\n${forPage(blueprint)}\nThe builder's code (logic.js):\n${code}${fix}\nAnswer: { "html": "the whole page", "claims": [{ "ruleId": "the page element id", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
   })
 }
 
-// The blueprint as other agents see it: hidden rules are taken out
+const useServer = `
+The app has a server that saves data. Use it only like this: import { call } from './api.js', then const reply = await call('actionName', input). Never use fetch.
+It throws when something goes wrong, so catch that and say so on the page. Show what is saved as soon as the page opens, and again after every change.
+Saved text comes from other people, so only ever put it on the page with textContent.`
+
+// Hidden rules are never shown to the agent whose work they test
+const visible = (rules: Rule[]) => rules.filter((rule) => !rule.hidden).map(({ hidden: _hidden, ...rule }) => rule)
+
+// The blueprint as other agents see it
 function forBuilder(blueprint: Blueprint): string {
-  const rules = blueprint.rules.filter((rule) => !rule.hidden).map(({ hidden: _hidden, ...rule }) => rule)
-  return JSON.stringify({ ...blueprint, rules })
+  const { rules, server } = blueprint
+  return JSON.stringify({ ...blueprint, rules: visible(rules), ...(server && { server: { ...server, rules: visible(server.rules) } }) })
+}
+
+// The page only needs to know what the server can do, not how it is tested
+function forPage(blueprint: Blueprint): string {
+  const { rules, server } = blueprint
+  return JSON.stringify({ ...blueprint, rules: visible(rules), ...(server && { server: { actions: server.actions, savedAtStart: server.start } }) })
 }
 
 async function askJson<T>(model: Model, question: Parameters<Model['ask']>[0]): Promise<Reply<T>> {
@@ -198,8 +252,8 @@ async function askJson<T>(model: Model, question: Parameters<Model['ask']>[0]): 
   return { form: null, work: answer, assumption: typeof answer.assumption === 'string' ? answer.assumption : '' }
 }
 
-function asDraft(reply: Reply<Blueprint & { message: string }>): Reply<Draft> {
+function asDraft(reply: Reply<Blueprint & { message: string }>, needsServer: boolean): Reply<Draft> {
   if (reply.form) return reply
   const { message } = reply.work
-  return { ...reply, work: { blueprint: checkBlueprint(reply.work), message: String(message ?? '') } }
+  return { ...reply, work: { blueprint: checkBlueprint(reply.work, needsServer), message: String(message ?? '') } }
 }

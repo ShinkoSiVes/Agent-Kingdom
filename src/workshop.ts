@@ -5,6 +5,7 @@ import * as ai from './agents.ts'
 import { changedParts, editBlueprint } from './blueprint.ts'
 import type { Controls } from './controls.ts'
 import type { Guard } from './guard.ts'
+import { apiFile } from './host.ts'
 import { jobs } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import type { Model } from './model.ts'
@@ -34,27 +35,30 @@ export class Workshop {
     this.folder = folder
   }
 
-  async run(request: string, model: Model): Promise<Project> {
+  // `needs` are the jobs on top of the usual three, like a backend for saved data
+  async run(request: string, model: Model, needs: Job[] = []): Promise<Project> {
     const waiting = { agentId: null, state: 'waiting' as const }
     const project: Project = {
       id: randomUUID().slice(0, 8),
       request,
       title: 'New project',
       size: 'hut',
+      needs,
       status: 'planning',
       blueprint: null,
       jobs: {},
-      parts: { foundation: waiting, walls: waiting, interior: waiting }
+      parts: { foundation: waiting, walls: waiting, interior: waiting, ...(needs.includes('backend') && { server: waiting }) }
     }
     this.log.add({ type: 'project.opened', project, why: 'You asked for it' })
 
     const team: Agent[] = []
     try {
-      this.needAgents(3)
+      this.needAgents(3 + needs.length)
       const analyst = this.hireAnalyst(project.id, team)
-      const blueprint = await this.plan(project.id, request, analyst, team, model)
+      const blueprint = await this.plan(project.id, request, analyst, team, model, needs.includes('backend'))
       await this.layFoundation(project.id, analyst, blueprint)
-      const code = await this.raiseWalls(project.id, analyst, blueprint, team, model)
+      const code = await this.raiseWalls(project.id, analyst, blueprint, team, model, 'code')
+      if (blueprint.server) await this.raiseWalls(project.id, analyst, blueprint, team, model, 'backend')
       await this.fitInterior(project.id, analyst, blueprint, code, team, model)
       this.log.add({ type: 'project.status', projectId: project.id, status: 'done', why: 'Every part passed and you approved it' })
     } catch (error) {
@@ -100,18 +104,19 @@ export class Workshop {
   }
 
   // Analyst drafts, builder checks, then the person approves it or edits it as often as they like
-  private async plan(projectId: string, request: string, analyst: Agent, team: Agent[], model: Model): Promise<Blueprint> {
+  private async plan(projectId: string, request: string, analyst: Agent, team: Agent[], model: Model, needsServer: boolean): Promise<Blueprint> {
     const steps = ['Write the blueprint', 'Ask a builder to check it', 'Get your approval', 'Lay the foundation', 'Report to you']
     this.task(analyst.id, 'Writing the blueprint', steps, `You asked for: ${request}`)
-    const draft = await this.ask(projectId, analyst, (me, talk, signal) => ai.draftBlueprint(model, me, talk, request, signal))
+    const draft = await this.ask(projectId, analyst, (me, talk, signal) => ai.draftBlueprint(model, me, talk, request, needsServer, signal))
     let { blueprint } = await this.checkWithBuilder(projectId, analyst, team, model, draft, true)
     let changed: string[] = []
     let objections: string[] = []
     let why = ''
 
     while (true) {
-      const size = blueprint.rules.length >= settings.hallFromRules ? 'hall' : 'hut'
-      this.log.add({ type: 'project.planned', projectId, blueprint, size, why: why || `${blueprint.rules.length} rules make it a ${size}` })
+      const size = blueprint.server ? 'castle' : blueprint.rules.length >= settings.hallFromRules ? 'hall' : 'hut'
+      const reason = blueprint.server ? 'It has its own server, so it becomes a castle' : `${blueprint.rules.length} rules make it a ${size}`
+      this.log.add({ type: 'project.planned', projectId, blueprint, size, why: why || reason })
       this.task(analyst.id, 'Waiting for your approval', steps, 'Nothing is built until you approve the blueprint')
       const shown = blueprint
       const { choice, answers, edited } = await this.controls.askPerson(
@@ -148,7 +153,7 @@ export class Workshop {
         why = `You asked for this change: ${wish}`
       }
       // New wording on the page is no concern of the builder, but new rules or functions are
-      if (changedParts(shown, next.blueprint).some((part) => /^(rule|function):/.test(part))) {
+      if (changedParts(shown, next.blueprint).some((part) => /^(rule|function|action):/.test(part))) {
         // An agent may not overrule what you typed yourself, so objections to that come to you
         const checked = await this.checkWithBuilder(projectId, analyst, team, model, next, !edited)
         next.blueprint = checked.blueprint
@@ -184,30 +189,38 @@ export class Workshop {
     this.task(analyst.id, 'Laying the foundation', this.registry.get(analyst.id).plan, 'You approved the blueprint')
     this.part(projectId, 'foundation', analyst.id, 'working', 'Setting up the project files')
     await this.save(projectId, 'blueprint.json', JSON.stringify(blueprint, null, 2))
+    if (blueprint.server) {
+      await this.save(projectId, 'api.js', apiFile)
+      await this.save(projectId, 'data.json', JSON.stringify(blueprint.server.start))
+    }
     this.part(projectId, 'foundation', analyst.id, 'passed', 'The approved blueprint is saved and the project is set up')
     this.task(analyst.id, 'Standing aside until needed', this.registry.get(analyst.id).plan, 'The foundation is done, so the others can build on it')
     return blueprint
   }
 
-  // Builder writes, guard checks, analyst explains what broke, builder fixes
-  private async raiseWalls(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model): Promise<string> {
-    let builder = this.findAndHire(projectId, analyst, 'code', team)
+  // Builder writes, guard checks, analyst explains what broke, builder fixes. The server is built the same way
+  private async raiseWalls(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model, job: 'code' | 'backend'): Promise<string> {
+    const part = job === 'code' ? 'walls' : 'server'
+    let builder = this.findAndHire(projectId, analyst, job, team)
+    if (job === 'backend') this.say(analyst.id, builder.id, projectId, `${blueprint.title} has to save data. Please build its server.`, 'The other code passed, so the server can start')
     let earlier: { code: string; failed: RuleResult[] } | null = null
     let fixes = 0
     while (true) {
       const { plan } = this.registry.get(builder.id)
-      this.task(builder.id, earlier ? 'Fixing the walls' : 'Building the walls', plan, earlier ? 'The guard found broken rules' : 'The foundation is ready')
-      this.part(projectId, 'walls', builder.id, 'working', earlier ? 'Fixing what the guard found' : 'Writing the code')
+      this.task(builder.id, `${earlier ? 'Fixing' : 'Building'} the ${part}`, plan, earlier ? 'The guard found broken rules' : 'The foundation is ready')
+      this.part(projectId, part, builder.id, 'working', earlier ? 'Fixing what the guard found' : 'Writing the code')
       const current = builder
-      const work = await this.ask(projectId, current, (me, talk, signal) => ai.writeCode(model, me, talk, blueprint, earlier, signal))
-      if (!this.handIn(projectId, current, 'code', JSON.stringify(work))) throw new Cancelled(`${current.name}'s work was refused`)
+      const work = await this.ask(projectId, current, (me, talk, signal) => (job === 'code' ? ai.writeCode : ai.writeServer)(model, me, talk, blueprint, earlier, signal))
+      if (!this.handIn(projectId, current, job, JSON.stringify(work))) throw new Cancelled(`${current.name}'s work was refused`)
       this.say(current.id, analyst.id, projectId, work.message, 'Reporting the work as finished')
 
-      const outcome = await this.guard.checkCode(projectId, current.id, blueprint, work.code, work.claims ?? [])
-      this.part(projectId, 'walls', current.id, outcome.passed ? 'passed' : 'failed', outcome.passed ? 'The guard ran every rule' : 'The guard found broken rules')
+      const outcome = await (job === 'code'
+        ? this.guard.checkCode(projectId, current.id, blueprint, work.code, work.claims ?? [])
+        : this.guard.checkServer(projectId, current.id, blueprint, work.code, work.claims ?? []))
+      this.part(projectId, part, current.id, outcome.passed ? 'passed' : 'failed', outcome.passed ? 'The guard ran every rule' : 'The guard found broken rules')
       if (outcome.passed) {
-        await this.save(projectId, 'logic.js', work.code)
-        this.task(current.id, '', [], 'The walls are done')
+        await this.save(projectId, job === 'code' ? 'logic.js' : 'server-logic.js', work.code)
+        this.task(current.id, '', [], `The ${part} ${job === 'code' ? 'are' : 'is'} done`)
         return work.code
       }
 
@@ -215,11 +228,11 @@ export class Workshop {
       earlier = { code: work.code, failed }
       this.say(analyst.id, current.id, projectId, `This breaks my rule: ${failed[0]!.text}. ${failed[0]!.detail}`, `${failed.length} rules failed`)
       if (outcome.lied) {
-        builder = this.findAndHire(projectId, analyst, 'code', team)
+        builder = this.findAndHire(projectId, analyst, job, team)
         earlier = null
       }
       if (++fixes > settings.maxFixes) {
-        await this.askAboutFailure(projectId, analyst, 'walls', failed)
+        await this.askAboutFailure(projectId, analyst, part, failed)
         fixes = 0
       }
     }
@@ -284,7 +297,11 @@ export class Workshop {
         },
         'The building is ready for your final look'
       )
-      if (choice === 'accept') return this.save(projectId, 'index.html', work.html)
+      if (choice === 'accept') {
+        // Whatever you typed while trying out a new app is cleared, but a changed app keeps its data
+        if (blueprint.server && !change) await this.save(projectId, 'data.json', JSON.stringify(blueprint.server.start))
+        return this.save(projectId, 'index.html', work.html)
+      }
       if (choice === 'cancel') throw new Cancelled('You cancelled it at the final look')
       const wish = answers[0]?.answer
       this.hear(projectId, designer.id, `They looked at your page and sent it back for a redesign. ${wish ? `They said: ${wish}` : 'They did not say why.'}`)
@@ -298,7 +315,7 @@ export class Workshop {
         projectId,
         agentId: analyst.id,
         kind: 'fix-failed',
-        title: `The ${part} keep failing`,
+        title: `The ${part} ${part === 'walls' ? 'keep' : 'keeps'} failing`,
         question: `Still broken: ${failed.map((result) => `${result.text} (${result.detail})`).join('; ')}`,
         fields: [],
         choices: [

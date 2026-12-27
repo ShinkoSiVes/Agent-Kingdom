@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { box, Building, makeLand, makePerson, makeProp, places } from './models.js'
+import { box, Building, Castle, makeLand, makePerson, makeProp, places } from './models.js'
 import { state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
@@ -200,28 +200,37 @@ function siteOf(projectId, job) {
   const { width, depth } = buildings.get(projectId)
   if (job === 'plan') return { x: plot.x + width / 2 + 2, z: plot.z + depth / 2 + 1.4 }
   if (job === 'code') return { x: plot.x - width / 2 - 1.3, z: plot.z + depth / 2 + 0.6 }
+  if (job === 'backend') return { x: plot.x - 4, z: plot.z + depth / 2 + 1.6 }
   return { x: plot.x, z: plot.z + depth / 2 + 2 }
 }
 
 // ---------- Buildings ----------
 
-function freePlot() {
-  const taken = new Set([...plots.values()].map((plot) => plot.number))
+function freePlot(size) {
+  const taken = new Set([...plots.values()].flatMap((plot) => plot.numbers))
   let number = 0
+  if (size === 'castle') {
+    // A castle takes four plots on one side of the lane: two columns and two rows
+    const four = (first) => [first, first + 2, first + 4, first + 6]
+    while (number % 4 > 1 || four(number).some((one) => taken.has(one))) number++
+    return { numbers: four(number), x: (number % 2 ? 1 : -1) * 11.75, z: -(Math.floor(number / 4) + 0.5) * 11 }
+  }
   while (taken.has(number)) number++
   // The lane runs up the middle, so buildings stand on both sides of it
   const side = number % 2 ? 1 : -1
   const column = Math.floor(number / 2) % 2
-  return { number, x: side * (6.5 + column * 10.5), z: -Math.floor(number / 4) * 11 }
+  return { numbers: [number], x: side * (6.5 + column * 10.5), z: -Math.floor(number / 4) * 11 }
 }
 
 function build(projectId, size, instant) {
   const old = buildings.get(projectId)
   if (old?.size === size) return
   if (old) scene.remove(old.group)
-  if (!plots.has(projectId)) plots.set(projectId, freePlot())
+  // A project starts on a small plot, and moves if it turns out to be a castle
+  if (size === 'castle') plots.delete(projectId)
+  if (!plots.has(projectId)) plots.set(projectId, freePlot(size))
   const plot = plots.get(projectId)
-  const building = new Building(size, projectId)
+  const building = size === 'castle' ? new Castle(4, projectId) : new Building(size, projectId)
   building.group.position.set(plot.x, 0, plot.z)
   scene.add(building.group)
   buildings.set(projectId, building)
@@ -242,7 +251,7 @@ function nameBuilding(projectId, title) {
   const sign = el('button', 'name building', title)
   sign.type = 'button'
   sign.onclick = () => onPick.project(projectId)
-  building.unpin = pin(sign, building.group.position, building.size === 'hall' ? 8 : 6.8)
+  building.unpin = pin(sign, building.group.position, { hut: 6.8, hall: 8, castle: 11 }[building.size])
 }
 
 // ---------- Events ----------
@@ -317,9 +326,10 @@ async function show(event, instant) {
       if (!building) return
       if (event.part === 'foundation') building.layFoundation()
       if (event.part === 'walls') building.setWalls(event.state, instant)
-      if (event.part === 'interior') building.setInterior(event.state)
+      if (event.part === 'interior') building.setInterior(event.state, instant)
+      if (event.part === 'server') building.setServer?.(event.state, instant)
       if (instant) return
-      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, { foundation: 'plan', walls: 'code', interior: 'front-end' }[event.part]))
+      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, { foundation: 'plan', walls: 'code', interior: 'front-end', server: 'backend' }[event.part]))
       return wait(event.part === 'foundation' ? 700 : 1100)
     }
     case 'part.checked':
@@ -438,12 +448,13 @@ function lookAt(x, z, height) { Object.assign(view, { toX: x, toZ: z, toHeight: 
 
 export function focus(projectId) {
   const plot = plots.get(projectId)
-  if (plot) lookAt(plot.x * 0.35 + 1, plot.z * 0.7 + 6, 29 - plot.z * 0.5)
+  if (buildings.get(projectId)?.size === 'castle') lookAt(plot.x * 0.45, plot.z * 0.8 + 3, 38 - plot.z * 0.5)
+  else if (plot) lookAt(plot.x * 0.35 + 1, plot.z * 0.7 + 6, 29 - plot.z * 0.5)
   else lookAt(0, 9, 26)
 }
 
 export function wholeKingdom() {
-  const lowest = Math.min(0, ...[...plots.values()].map((plot) => plot.z))
+  const lowest = Math.min(0, ...[...plots.values()].map((plot) => (plot.numbers.length > 1 ? plot.z - 9 : plot.z)))
   lookAt(0, (lowest + 16) / 2, Math.max(44, (16 - lowest) * 1.3))
 }
 

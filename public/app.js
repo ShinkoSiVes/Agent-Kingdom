@@ -50,19 +50,22 @@ async function begin() {
   try {
     const check = await send('check', { request })
     notice('')
-    if (!check || check.verdict === 'ready') await send('project', { request })
+    if (!check || check.verdict === 'ready') await send('project', { request, needs: extraJobs(check) })
     else openCheck(check, request)
   } catch (error) { notice(error.message) }
   checking = false
   drawPage()
 }
 
+// Jobs on top of the usual three
+const extraJobs = (check) => (check?.jobs ?? []).map(({ job }) => job).filter((job) => job === 'backend')
+
 function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }, request) {
   const titles = { hire: 'You need another agent', limit: 'Part of this cannot be built here', vague: 'Say a bit more first' }
   const start = (wanted) => () => {
     $('#request').value = wanted
     dialog.close()
-    press('project', { request: wanted })()
+    press('project', { request: wanted, needs: extraJobs({ jobs }) })()
   }
   open(
     h('h2', {}, titles[verdict]),
@@ -278,7 +281,7 @@ function appFrame(projectId, page = 'index.html') {
 }
 
 // `changed` lists the parts that differ from the version you saw before
-function blueprintDetails({ functions, rules, pageElements }, changed = []) {
+function blueprintDetails({ functions, rules, pageElements, server }, changed = []) {
   const mark = (part) => changed.includes(part) && h('span', { className: 'pill new' }, 'Changed')
   const gone = (kind, what) => changed.includes(`${kind}:removed`) && h('p', {}, h('span', { className: 'pill new' }, `${what} removed`))
   return [
@@ -288,6 +291,13 @@ function blueprintDetails({ functions, rules, pageElements }, changed = []) {
     h('h3', {}, 'Rules the guard will test'),
     h('ul', {}, rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden from the builder'), ' ', mark(`rule:${rule.id}`)))),
     gone('rule', 'A rule was'),
+    server && [
+      h('h3', {}, 'What the server does'),
+      h('ul', {}, server.actions.map((action) => h('li', {}, h('b', {}, action.name), `: ${action.does} `, mark(`action:${action.name}`)))),
+      h('h3', {}, 'Rules the guard will test on the server'),
+      h('ul', {}, server.rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden from the builder'), ' ', mark(`rule:${rule.id}`)))),
+      gone('action', 'A server action was')
+    ],
     h('h3', {}, 'What the page shows'),
     h('ul', {}, pageElements.map((element) => h('li', {}, `${element.purpose} `, mark(`element:${element.id}`)))),
     gone('element', 'A page element was')
@@ -349,6 +359,7 @@ function openBlueprintEdit(scroll) {
         gone.element)),
       h('h3', {}, 'What the page shows'),
       elements.map(({ element, purpose, gone }) => h('div', { className: 'part' }, h('label', {}, element.id, purpose), gone.element)),
+      blueprint.server && h('p', {}, `To change what the server does, ask ${analyst} above.`),
       problem,
       h('div', { className: 'row' }, h('button', { type: 'submit', className: 'main' }, 'Save my changes'))),
     h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => openScroll(scroll.id) }, 'Back'))
@@ -414,8 +425,8 @@ function drawField({ id, label, help, type, options }) {
 
 function openProject(id) {
   const project = state.projects.get(id)
-  const partNames = { foundation: 'Foundation (the plan)', walls: 'Walls (the code)', interior: 'Interior (the page)' }
-  const checks = [...(state.checks.get(`${id}/walls`) ?? []), ...(state.checks.get(`${id}/interior`) ?? [])]
+  const partNames = { foundation: 'Foundation (the plan)', walls: 'Walls (the code)', interior: 'Interior (the page)', server: 'Left wing (the server)' }
+  const checks = ['walls', 'server', 'interior'].flatMap((part) => state.checks.get(`${id}/${part}`) ?? [])
   open(
     h('h2', {}, project.title),
     h('p', {}, `You asked for: ${project.request}`),

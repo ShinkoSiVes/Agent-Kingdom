@@ -8,7 +8,7 @@ export const jobs = {
   plan: { ready: true, does: 'plan the app and its rules' },
   code: { ready: true, does: 'write calculations and logic' },
   'front-end': { ready: true, does: 'make the web page people use' },
-  backend: { ready: false, does: 'write the server part: saved data and requests' },
+  backend: { ready: true, does: 'write the server part: saved data and requests' },
   deploy: { ready: false, does: 'pack the app so the person can put it online' }
 }
 export type Job = keyof typeof jobs

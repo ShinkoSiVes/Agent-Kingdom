@@ -61,6 +61,12 @@ export class Guard {
     return this.settle(projectId, 'walls', agentId, results, claims)
   }
 
+  // The server's actions are plain functions, so they are tested the same way
+  async checkServer(projectId: string, agentId: string, blueprint: Blueprint, code: string, claims: Claim[]): Promise<CheckOutcome> {
+    const results = await runRules(code, blueprint.server!.rules)
+    return this.settle(projectId, 'server', agentId, results, claims)
+  }
+
   // Checks what code can check about a page. Whether it looks good is for the person to say
   checkPage(projectId: string, agentId: string, blueprint: Blueprint, html: string, claims: Claim[]): CheckOutcome {
     const results: RuleResult[] = blueprint.pageElements.map(({ id, purpose }) => {
@@ -74,6 +80,10 @@ export class Guard {
       passed: usesLogic,
       detail: usesLogic ? 'It loads logic.js' : 'It does not load logic.js'
     })
+    if (blueprint.server) {
+      const usesServer = /from\s*["']\.\/api\.js["']/.test(html)
+      results.push({ ruleId: 'uses-server', text: 'The page uses the server', passed: usesServer, detail: usesServer ? 'It loads api.js' : 'It does not load api.js, so nothing would be saved' })
+    }
     const outside = /(?:src|href)\s*=\s*["'](?:https?:)?\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket/i.test(html)
     results.push({
       ruleId: 'stays-inside',

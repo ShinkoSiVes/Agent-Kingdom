@@ -81,6 +81,7 @@ npm run typecheck
 | `src/registry.ts` | ID cards, keys, and finding a partner by strengths and stars |
 | `src/guard.ts` | Checks signatures and work. The only thing that moves stars |
 | `src/sandbox.ts`, `src/rule-runner.mjs` | Run AI-written code in a separate process |
+| `src/host.ts` | Runs the server part of a finished app and saves its data |
 | `src/controls.ts` | STOP, carry on, exile, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
