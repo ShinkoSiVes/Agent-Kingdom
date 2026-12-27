@@ -1,11 +1,10 @@
-import { applyEvent, describe, state } from './state.js'
+import { applyEvent, describe, state, jobNames } from './state.js'
 import { outfitOf } from './models.js'
 import { openMenu, setUpMenu, summary, updateMenu } from './menu.js'
 import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
 
 const $ = (selector) => document.querySelector(selector)
 const dialog = $('#dialog')
-const skillNames = { plan: 'Planning', code: 'Coding', 'front-end': 'Front end' }
 const statusNames = { free: 'Free', working: 'Working', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Exiled' }
 let replaying = false
 let demoRequest = ''
@@ -58,7 +57,7 @@ function drawCard(agent) {
   card.append(
     h('summary', { onclick: () => (openCards.has(agent.id) ? openCards.delete(agent.id) : openCards.add(agent.id)) },
       face,
-      h('span', {}, h('strong', {}, agent.name), h('small', {}, `${agent.skills.map((skill) => skillNames[skill]).join(', ')} · ${statusNames[agent.status]}`)),
+      h('span', {}, h('strong', {}, agent.name), h('small', {}, `${agent.job ? jobNames[agent.job] : agent.goodAt || 'Any job'} · ${statusNames[agent.status]}`)),
       h('span', { className: 'stars', title: 'Stars' }, `★ ${agent.stars}`)
     ),
     h('div', { className: 'card-body' },
@@ -66,7 +65,8 @@ function drawCard(agent) {
       agent.plan?.length > 0 && h('div', {}, h('small', {}, 'Its plan'), h('ol', { className: 'plan' }, agent.plan.map((step) => h('li', {}, step)))),
       h('dl', {},
         h('dt', {}, 'Owner'), h('dd', {}, agent.owner),
-        h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ')),
+        h('dt', {}, 'Good at'), h('dd', {}, agent.goodAt || 'Nothing special, takes any job'),
+        h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ') || 'Nothing until it gets a job'),
         agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
         !agent.bad && [h('dt', {}, 'If unclear'), h('dd', {}, agent.whenUnclear === 'asks' ? 'Asks you first' : 'Decides by itself')],
         agent.starsWhy && [h('dt', {}, 'Last stars'), h('dd', {}, agent.starsWhy)]
@@ -113,8 +113,8 @@ function openManager(id = null, message = '') {
     h('h2', {}, 'Manage agents'),
     h('div', { className: 'manager' },
       h('nav', {},
-        team.map((other) => row(other.name, `${skillNames[other.skills[0]]} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
-        !replaying && row('Add an agent', 'Give it a job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
+        team.map((other) => row(other.name, `${other.goodAt || 'Any job'} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
+        !replaying && row('Add an agent', 'It can do any job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
       replaying && !agent ? h('p', {}, 'This is a recorded run, so the agents are fixed. Pick one to see how it was set up.') : agentForm(agent, message))
   )
 }
@@ -133,19 +133,20 @@ function agentForm(agent, message) {
       try {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
-        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions'))
+        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions') && state.agents.get(id).goodAt === values.goodAt.trim())
         openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.`)
       } catch (error) { problem.textContent = error.message }
     }
   },
     agent
-      ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. Allowed to: ${agent.allowedTo.join(', ').toLowerCase()}.`)
+      ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. It can plan, code or make pages, and is only allowed to do the job it gets in a project.`)
       : [
           h('div', { className: 'pair' },
             h('label', {}, 'Name', h('input', { name: 'name', maxLength: 16, required: true })),
             h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
-          h('label', {}, 'Job', h('select', { name: 'skill' }, Object.entries(skillNames).map(([value, label]) => h('option', { value }, label))))
+          h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
+    h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? '', placeholder: 'For example: page design. It gets picked for that first' })),
     h('label', {}, 'Instructions', instructions),
     !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
       h('button', { type: 'button', onclick: () => { instructions.value = `${instructions.value.trim()} ${example}`.trim(); note.textContent = ''; instructions.focus() } }, example))),

@@ -1,4 +1,5 @@
-export type Skill = 'plan' | 'code' | 'front-end' | 'guard'
+// The guard is not on this list, so no agent can ever be given its job
+export type Job = 'plan' | 'code' | 'front-end'
 export type PartName = 'foundation' | 'walls' | 'interior'
 // What an agent does when something is not clear: ask the person, or decide and say so
 export type WhenUnclear = 'asks' | 'decides'
@@ -9,7 +10,12 @@ export interface Agent {
   id: string
   name: string
   owner: string
-  skills: Skill[]
+  // In its owner's words, and the jobs that fit those words. It gets picked for these first,
+  // but any agent can do any job
+  goodAt: string
+  skills: Job[]
+  // The job it has in the current project, and what that lets it do
+  job: Job | null
   allowedTo: string[]
   publicKey: string
   stars: number
@@ -64,6 +70,8 @@ export interface Project {
   size: 'hut' | 'hall'
   status: ProjectStatus
   blueprint: Blueprint | null
+  // Who was given which job. The guard only takes work from the agent that has the job
+  jobs: Record<string, Job>
   parts: Record<PartName, { agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }>
 }
 
@@ -109,11 +117,12 @@ export interface Review {
 export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'agent.joined'; agent: Agent }
   | { type: 'agent.status'; agentId: string; status: AgentStatus }
-  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear }
+  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[] }
+  | { type: 'job.given'; projectId: string; agentId: string; job: Job; allowedTo: string[] }
   | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
   | { type: 'agent.said'; agentId: string; toId: string | null; text: string; projectId: string | null }
   | { type: 'stars.changed'; agentId: string; delta: number; stars: number }
-  | { type: 'directory.searched'; agentId: string; skill: Skill; found: { id: string; stars: number }[]; pickedId: string | null }
+  | { type: 'directory.searched'; agentId: string; skill: Job; found: { id: string; stars: number }[]; pickedId: string | null }
   | { type: 'message.refused'; claimedId: string; realId: string }
   | { type: 'review.posted'; review: Review }
   | { type: 'project.opened'; project: Project }

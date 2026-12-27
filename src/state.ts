@@ -1,3 +1,4 @@
+import { jobs } from './jobs.ts'
 import type { Agent, KingdomEvent, Project, Review, Scroll } from './types.ts'
 
 export interface State {
@@ -15,13 +16,23 @@ export function emptyState(): State {
 export function applyEvent(state: State, event: KingdomEvent): void {
   switch (event.type) {
     case 'agent.joined':
-      state.agents.set(event.agent.id, { ...event.agent })
+      // Agents saved before "good at" existed get it from their old skill
+      state.agents.set(event.agent.id, { ...event.agent, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobs[job].name).join(', '), job: null, allowedTo: [] })
       break
-    case 'agent.status':
-      state.agents.get(event.agentId)!.status = event.status
+    case 'agent.status': {
+      const agent = state.agents.get(event.agentId)!
+      agent.status = event.status
+      if (event.status !== 'working' && event.status !== 'stopped') Object.assign(agent, { job: null, allowedTo: [] })
       break
+    }
+    case 'job.given': {
+      const project = state.projects.get(event.projectId)!
+      project.jobs = { ...project.jobs, [event.agentId]: event.job }
+      Object.assign(state.agents.get(event.agentId)!, { job: event.job, allowedTo: event.allowedTo })
+      break
+    }
     case 'agent.edited':
-      Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear })
+      Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }) })
       break
     case 'agent.task': {
       const agent = state.agents.get(event.agentId)!

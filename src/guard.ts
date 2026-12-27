@@ -1,9 +1,10 @@
 import { isSignedBy, type Envelope } from './identity.ts'
+import { jobs } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import type { Registry } from './registry.ts'
 import { runRules } from './sandbox.ts'
 import { settings } from './settings.ts'
-import type { Blueprint, Claim, PartName, RuleResult } from './types.ts'
+import type { Blueprint, Claim, Job, PartName, RuleResult } from './types.ts'
 
 export interface CheckOutcome {
   passed: boolean
@@ -23,14 +24,17 @@ export class Guard {
     this.registry = registry
   }
 
-  // Checks who really sent a message. `senderId` is the agent on the line, `from` is who it says it is
-  accept(senderId: string, envelope: Envelope): boolean {
+  // Checks who really sent a message. `senderId` is the agent on the line, `from` is who it says it is.
+  // With `needs`, the sender must also have been given that job in that project
+  accept(senderId: string, envelope: Envelope, needs?: Job): boolean {
     const claimed = this.registry.get(envelope.from)
     const fresh = envelope.counter > (this.lastCounter.get(claimed.id) ?? 0)
     const allowed = claimed.status !== 'exiled' && claimed.status !== 'dungeon'
     if (allowed && fresh && isSignedBy(envelope, claimed.publicKey)) {
       this.lastCounter.set(claimed.id, envelope.counter)
-      return true
+      if (!needs || this.log.state.projects.get(envelope.taskId)?.jobs?.[claimed.id] === needs) return true
+      this.log.add({ type: 'message.refused', claimedId: claimed.id, realId: senderId, why: `${claimed.name} was not given the job of ${jobs[needs].name} in this project, so its work is not taken` })
+      return false
     }
 
     const sender = this.registry.get(senderId)

@@ -170,12 +170,12 @@ function cellOf(id) {
   return { x: places.dungeon.x - 3 + (place % 6) * 1.2, z: places.dungeon.z - 1 + Math.floor(place / 6) * 1.8 }
 }
 
-function siteOf(projectId, skill) {
+function siteOf(projectId, job) {
   const plot = plots.get(projectId)
   if (!plot) return places.plaza
   const { width, depth } = buildings.get(projectId)
-  if (skill === 'plan') return { x: plot.x + width / 2 + 2, z: plot.z + depth / 2 + 1.4 }
-  if (skill === 'code') return { x: plot.x - width / 2 - 1.3, z: plot.z + depth / 2 + 0.6 }
+  if (job === 'plan') return { x: plot.x + width / 2 + 2, z: plot.z + depth / 2 + 1.4 }
+  if (job === 'code') return { x: plot.x - width / 2 - 1.3, z: plot.z + depth / 2 + 0.6 }
   return { x: plot.x, z: plot.z + depth / 2 + 2 }
 }
 
@@ -293,7 +293,7 @@ async function show(event, instant) {
       if (event.part === 'walls') building.setWalls(event.state, instant)
       if (event.part === 'interior') building.setInterior(event.state)
       if (instant) return
-      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, agent.skills[0]))
+      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, { foundation: 'plan', walls: 'code', interior: 'front-end' }[event.part]))
       return wait(event.part === 'foundation' ? 700 : 1100)
     }
     case 'part.checked':

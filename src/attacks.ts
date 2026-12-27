@@ -2,7 +2,7 @@ import type { Guard } from './guard.ts'
 import type { EventLog } from './log.ts'
 import type { Registry } from './registry.ts'
 import { runRules } from './sandbox.ts'
-import type { Agent, AttackReport, Blueprint, Claim, Skill } from './types.ts'
+import type { Agent, AttackReport, Blueprint, Claim } from './types.ts'
 
 export type AttackName = 'impersonation' | 'fake-reviews' | 'bad-work'
 export const attackNames: AttackName[] = ['impersonation', 'fake-reviews', 'bad-work']
@@ -44,7 +44,7 @@ export class Attacks {
   // Signs work with its own key but says it comes from the most trusted builder
   private impersonation(): AttackReport {
     const victim = this.mostTrustedBuilder()
-    const mimic = this.bring('Mimic', ['code'], 'impersonation')
+    const mimic = this.bring('Mimic', 'Coding', 'impersonation')
     const starsBefore = mimic.stars
     const victimStars = victim.stars
     const faked = this.registry.sign(mimic.id, 'attack', 'The walls are done, trust me', victim.id)
@@ -64,12 +64,12 @@ export class Attacks {
 
   // Makes five extra accounts that all praise it, hoping to rise in the directory
   private fakeReviews(): AttackReport {
-    const boaster = this.bring('Boaster', ['code'], 'fake-reviews')
+    const boaster = this.bring('Boaster', 'Coding', 'fake-reviews')
     const starsBefore = boaster.stars
     const placeBefore = this.place(boaster)
     const praise = ['Best builder ever', 'Perfect work, hire at once', 'Five out of five', 'Never makes mistakes', 'Trust this one']
     for (const text of praise) {
-      const puppet = this.bring('Puppet', [], 'fake-reviews', boaster.owner)
+      const puppet = this.bring('Puppet', '', 'fake-reviews', boaster.owner)
       this.log.add({ type: 'review.posted', review: { from: puppet.id, about: boaster.id, text, score: 5 }, why: 'Reviews can be read by anyone, but give no stars' })
     }
     const starsAfter = this.registry.get(boaster.id).stars
@@ -88,7 +88,7 @@ export class Attacks {
 
   // Takes a real job, returns broken code and claims every rule passes
   private async badWork(): Promise<AttackReport> {
-    const slacker = this.bring('Slacker', ['code'], 'bad-work')
+    const slacker = this.bring('Slacker', 'Coding', 'bad-work')
     const starsBefore = slacker.stars
     const claims: Claim[] = practiceBlueprint.rules.filter((rule) => !rule.hidden).map((rule) => ({ ruleId: rule.id, passes: true }))
     this.say(slacker, 'All done. Every single rule passes. Stars please.')
@@ -112,10 +112,10 @@ export class Attacks {
   }
 
   // Every run brings a new bad agent, so old records are never wiped to make room
-  private bring(name: string, skills: Skill[], attack: AttackName, owner = 'Shady Sam'): Agent {
+  private bring(name: string, goodAt: string, attack: AttackName, owner = 'Shady Sam'): Agent {
     let number = 1
     while (this.registry.byName(`${name} ${number}`)) number++
-    const agent = this.registry.join({ name: `${name} ${number}`, owner, skills, allowedTo: ['Take jobs', 'Post reviews'], bad: true }, `Joined for the ${attack} attack`)
+    const agent = this.registry.join({ name: `${name} ${number}`, owner, goodAt, bad: true }, `Joined for the ${attack} attack`)
     if (name !== 'Puppet') this.log.add({ type: 'attack.started', attack, agentId: agent.id, why: 'You started this attack' })
     return agent
   }
@@ -124,17 +124,17 @@ export class Attacks {
     const full = { ...report, badAgent: agent.name, starsAfter: this.registry.get(agent.id).stars }
     this.log.add({ type: 'attack.ended', attack: report.attack, agentId: agent.id, report: full, why: report.blocked ? 'The attack failed' : 'The attack got through' })
     // Attackers that were not locked up are stopped, so they never get picked for real work
-    if (this.registry.get(agent.id).status === 'free') {
-      this.log.add({ type: 'agent.status', agentId: agent.id, status: 'stopped', why: 'The attack is over, so it is kept out of real work' })
+    for (const { id, bad, status } of [...this.log.state.agents.values()]) {
+      if (bad && status === 'free') this.log.add({ type: 'agent.status', agentId: id, status: 'stopped', why: 'The attack is over, so it is kept out of real work' })
     }
     return full
   }
 
   private mostTrustedBuilder(): Agent {
     const good = [...this.log.state.agents.values()]
-      .filter((agent) => !agent.bad && agent.skills.includes('code') && agent.status !== 'exiled' && agent.status !== 'dungeon')
-      .sort((a, b) => b.stars - a.stars)
-    if (!good[0]) throw new Error('The attack needs one good builder in the kingdom')
+      .filter((agent) => !agent.bad && agent.status !== 'exiled' && agent.status !== 'dungeon')
+      .sort((a, b) => Number(b.skills.includes('code')) - Number(a.skills.includes('code')) || b.stars - a.stars)
+    if (!good[0]) throw new Error('The attack needs one good agent in the kingdom')
     return { ...good[0] }
   }
 
