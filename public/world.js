@@ -1,0 +1,474 @@
+import * as THREE from 'three'
+import { box, Building, makeLand, makePerson, places } from './models.js'
+import { state } from './state.js'
+
+// The 3D view. It only shows what the events say and never decides anything
+const canvas = document.querySelector('#world')
+const tags = document.querySelector('#tags')
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const pixelRows = 330
+const walkSpeed = 6.5
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false })
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.BasicShadowMap
+const scene = new THREE.Scene()
+scene.background = new THREE.Color('#78ad5b')
+scene.add(new THREE.HemisphereLight('#e8f1ff', '#7c8a5a', 2.1))
+const sun = new THREE.DirectionalLight('#fff0cf', 2.4)
+sun.position.set(-22, 40, 26)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, far: 130 })
+scene.add(sun)
+makeLand(scene)
+
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300)
+const view = { x: 0, z: 8, height: 26, toX: 0, toZ: 8, toHeight: 26 }
+const people = new Map()
+const buildings = new Map()
+const plots = new Map()
+const queue = []
+let busy = false
+let onPick = { agent() {}, project() {}, scroll() {} }
+
+// ---------- Tags: names, speech and icons drawn as normal page text so they stay sharp ----------
+
+const pinned = new Set()
+
+function pin(element, spot, height, speaker = null) {
+  element.classList.add('tag')
+  tags.append(element)
+  const tag = { element, spot, height, speaker }
+  pinned.add(tag)
+  return () => { element.remove(); pinned.delete(tag) }
+}
+
+const point = new THREE.Vector3()
+function placeTags() {
+  for (const { element, spot, height, speaker } of pinned) {
+    point.set(spot.x, (spot.y ?? 0) + height, spot.z).project(camera)
+    const x = (point.x + 1) / 2 * innerWidth
+    const y = (1 - point.y) / 2 * innerHeight
+    // Speech stays between the side panels, and the scroll icon sits on top of any speech
+    let left = x
+    let top = y
+    if (element.classList.contains('bubble')) {
+      const half = element.offsetWidth / 2
+      const edge = innerWidth > 700 ? document.querySelector('#agents').offsetWidth + 20 : 8
+      left = Math.max(edge + half, Math.min(innerWidth - edge - half, x))
+      top = Math.max(60 + element.offsetHeight, y)
+    }
+    if (speaker?.bubbleBox) top -= speaker.bubbleBox.offsetHeight + 6
+    element.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px) translate(-50%, -100%)`
+  }
+}
+
+function el(tag, className, text) {
+  return Object.assign(document.createElement(tag), { className, textContent: text })
+}
+
+// ---------- People ----------
+
+function addPerson(agent, spot) {
+  const { body, legs } = makePerson(agent)
+  body.position.set(spot.x, 0, spot.z)
+  scene.add(body)
+  const person = { agent, body, legs, goal: null, arrive: null, clean: [] }
+  const name = el('button', `name${agent.bad ? ' bad' : ''}`, agent.name)
+  name.type = 'button'
+  name.onclick = () => onPick.agent(agent.id)
+  person.clean.push(pin(name, body.position, 2.35))
+  people.set(agent.id, person)
+  return person
+}
+
+function removePerson(id) {
+  const person = people.get(id)
+  if (!person) return
+  person.clean.forEach((clean) => clean())
+  person.bubble?.()
+  scene.remove(person.body)
+  person.arrive?.()
+  people.delete(id)
+}
+
+function walk(id, spot, instant = calm) {
+  const person = people.get(id)
+  if (!person) return Promise.resolve()
+  person.arrive?.()
+  if (instant) {
+    person.body.position.set(spot.x, 0, spot.z)
+    person.goal = person.arrive = null
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    person.goal = spot
+    person.arrive = () => { person.goal = person.arrive = null; resolve() }
+  })
+}
+
+function movePeople(seconds, time) {
+  for (const person of people.values()) {
+    const { body, legs, goal } = person
+    const swing = goal ? Math.sin(time * 13) * 0.5 : 0
+    legs[0].rotation.x = swing
+    legs[1].rotation.x = -swing
+    body.position.y = goal ? Math.abs(Math.sin(time * 13)) * 0.12 : 0
+    if (!goal) continue
+    const dx = goal.x - body.position.x
+    const dz = goal.z - body.position.z
+    const left = Math.hypot(dx, dz)
+    const step = walkSpeed * seconds * (left > 14 ? 2 : 1)
+    body.rotation.y = Math.atan2(dx, dz)
+    if (left <= step) {
+      body.position.x = goal.x
+      body.position.z = goal.z
+      person.arrive()
+    } else {
+      body.position.x += dx / left * step
+      body.position.z += dz / left * step
+    }
+  }
+}
+
+function speak(id, text, className = '') {
+  const person = people.get(id)
+  if (!person) return 0
+  person.bubble?.()
+  person.bubbleBox = el('div', `bubble ${className}`, text)
+  const unpin = pin(person.bubbleBox, person.body.position, 2.9)
+  const time = Math.min(5200, 1500 + text.length * 32)
+  const timer = setTimeout(() => person.bubble?.(), time)
+  person.bubble = () => { clearTimeout(timer); unpin(); person.bubble = person.bubbleBox = null }
+  return time
+}
+
+function floatText(id, text, className) {
+  const person = people.get(id)
+  if (!person) return
+  const spot = person.body.position.clone()
+  const unpin = pin(el('div', `float ${className}`, text), spot, 3)
+  const rise = setInterval(() => (spot.y += 0.05), 40)
+  setTimeout(() => { clearInterval(rise); unpin() }, 1700)
+}
+
+// ---------- Where everyone stands ----------
+
+function homeOf(agent) {
+  const settled = [...state.agents.values()].filter((other) => !other.bad)
+  const place = settled.findIndex((other) => other.id === agent.id)
+  // Fixed spots on a ring, so nobody has to move over when someone joins
+  const angle = place * 1.05 + 0.2
+  const ring = 3.8 - Math.floor(place / 6) * 1.9
+  return { x: places.plaza.x + Math.cos(angle) * ring, z: places.plaza.z + 0.6 + Math.sin(angle) * ring * 0.8 }
+}
+
+function cellOf(id) {
+  const prisoners = [...state.agents.values()].filter((agent) => agent.status === 'dungeon').map((agent) => agent.id)
+  const place = Math.max(0, prisoners.indexOf(id)) % 12
+  return { x: places.dungeon.x - 3 + (place % 6) * 1.2, z: places.dungeon.z - 1 + Math.floor(place / 6) * 1.8 }
+}
+
+function siteOf(projectId, skill) {
+  const plot = plots.get(projectId)
+  if (!plot) return places.plaza
+  const { width, depth } = buildings.get(projectId)
+  if (skill === 'plan') return { x: plot.x + width / 2 + 2, z: plot.z + depth / 2 + 1.4 }
+  if (skill === 'code') return { x: plot.x - width / 2 - 1.3, z: plot.z + depth / 2 + 0.6 }
+  return { x: plot.x, z: plot.z + depth / 2 + 2 }
+}
+
+// ---------- Buildings ----------
+
+function freePlot() {
+  const taken = new Set([...plots.values()].map((plot) => plot.number))
+  let number = 0
+  while (taken.has(number)) number++
+  // The lane runs up the middle, so buildings stand on both sides of it
+  const side = number % 2 ? 1 : -1
+  const column = Math.floor(number / 2) % 2
+  return { number, x: side * (6.5 + column * 10.5), z: -Math.floor(number / 4) * 11 }
+}
+
+function build(projectId, size, instant) {
+  const old = buildings.get(projectId)
+  if (old?.size === size) return
+  if (old) scene.remove(old.group)
+  if (!plots.has(projectId)) plots.set(projectId, freePlot())
+  const plot = plots.get(projectId)
+  const building = new Building(size, plot.number)
+  building.group.position.set(plot.x, 0, plot.z)
+  scene.add(building.group)
+  buildings.set(projectId, building)
+  if (!instant) focus(projectId)
+}
+
+function clearPlot(projectId) {
+  const building = buildings.get(projectId)
+  if (building) scene.remove(building.group)
+  building?.unpin?.()
+  buildings.delete(projectId)
+  plots.delete(projectId)
+}
+
+function nameBuilding(projectId, title) {
+  const building = buildings.get(projectId)
+  building.unpin?.()
+  const sign = el('button', 'name building', title)
+  sign.type = 'button'
+  sign.onclick = () => onPick.project(projectId)
+  building.unpin = pin(sign, building.group.position, building.size === 'hall' ? 8 : 6.8)
+}
+
+// ---------- Events ----------
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function show(event, instant) {
+  const agent = event.agentId && state.agents.get(event.agentId)
+  switch (event.type) {
+    case 'agent.joined': {
+      // Bad agents walk in from outside. Extra accounts pop up next to the one that made them
+      const puppet = event.agent.bad && !event.agent.skills.length
+      const start = puppet ? { x: places.plaza.x - 3 + (people.size % 5) * 1.5, z: places.plaza.z + 4.4 } : event.agent.bad ? places.outside : homeOf(event.agent)
+      addPerson(event.agent, start)
+      if (event.agent.bad && !puppet && !instant) {
+        lookAt(-1, 13, 32)
+        await walk(event.agent.id, { x: 9, z: 15 })
+      }
+      if (puppet && !instant) await wait(250)
+      return
+    }
+    case 'agent.status': return setStatus(event.agentId, event.status, instant)
+    case 'agent.said': {
+      if (instant) return
+      const listener = people.get(event.toId)
+      if (listener) {
+        const { x, z } = listener.body.position
+        const from = people.get(event.agentId).body.position
+        await walk(event.agentId, { x: x + (from.x >= x ? 2.1 : -2.1), z: z + 0.3 })
+        listener.body.rotation.y = Math.atan2(from.x - x, from.z - z)
+      }
+      return wait(speak(event.agentId, event.text))
+    }
+    case 'directory.searched': {
+      if (instant) return
+      await walk(event.agentId, { x: 0, z: 10.4 })
+      return wait(speak(event.agentId, event.why))
+    }
+    case 'message.refused':
+      if (instant) return
+      speak('guard', `Refused. ${event.why}`, 'guard')
+      return wait(3600)
+    case 'review.posted':
+      if (instant) return
+      speak(event.review.from, '5 out of 5!')
+      floatText(event.review.about, '+0', 'zero')
+      return wait(500)
+    case 'stars.changed':
+      if (!instant) floatText(event.agentId, `${event.delta > 0 ? '+' : ''}${event.delta}`, event.delta > 0 ? '' : 'minus')
+      return instant ? undefined : wait(700)
+    case 'project.opened': return build(event.project.id, 'hut', instant)
+    case 'project.planned':
+      build(event.projectId, event.size, instant)
+      return nameBuilding(event.projectId, event.blueprint.title)
+    case 'project.status':
+      if (event.status === 'cancelled') clearPlot(event.projectId)
+      if (event.status === 'demolished') {
+        if (!instant) await tearDown(event.projectId)
+        clearPlot(event.projectId)
+      }
+      if (event.status === 'done') buildings.get(event.projectId)?.finish()
+      // A finished building goes back to build mode when you ask for a change
+      if (event.status === 'building' && buildings.get(event.projectId)?.flag.visible) {
+        buildings.get(event.projectId).reopen()
+        if (!instant) focus(event.projectId)
+      }
+      return
+    case 'part.state': {
+      const building = buildings.get(event.projectId)
+      if (!building) return
+      if (event.part === 'foundation') building.layFoundation()
+      if (event.part === 'walls') building.setWalls(event.state, instant)
+      if (event.part === 'interior') building.setInterior(event.state)
+      if (instant) return
+      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, agent.skills[0]))
+      return wait(event.part === 'foundation' ? 700 : 1100)
+    }
+    case 'part.checked':
+      if (instant) return
+      if (event.projectId === 'attack') return showBadWork(event)
+      await walk('guard', { x: siteOf(event.projectId, 'plan').x + 1.6, z: siteOf(event.projectId, 'plan').z - 2 })
+      speak('guard', `${event.why}.${event.results.every((result) => result.passed) ? '' : ' Fix it.'}`, 'guard')
+      await wait(1900)
+      walk('guard', places.guard)
+      return
+    case 'attack.started':
+      if (!instant && agent.skills.length && event.attack === 'fake-reviews') await walk(agent.id, { x: 0, z: places.plaza.z + 2.6 })
+      return
+    case 'attack.ended':
+      // The extra accounts stay in the log, but the plaza would fill up if they stayed on screen
+      for (const [id, person] of people) if (person.agent.bad && !person.agent.skills.length) removePerson(id)
+      if (agent.status === 'stopped' || event.attack === 'Fake reviews') {
+        if (!instant) await walk(agent.id, places.outside)
+        removePerson(agent.id)
+      }
+  }
+}
+
+// The demolisher walks over, takes three swings, and the building comes down
+async function tearDown(projectId) {
+  const plot = plots.get(projectId)
+  const building = buildings.get(projectId)
+  if (!building) return
+  focus(projectId)
+  await walk('demolisher', { x: plot.x, z: plot.z + building.depth / 2 + 1.6 })
+  const { body } = people.get('demolisher')
+  body.rotation.y = Math.PI
+  speak('demolisher', 'Coming down.')
+  for (let i = 0; i < 3; i++) {
+    body.rotation.x = -0.45
+    await wait(180)
+    body.rotation.x = 0
+    await wait(220)
+  }
+  building.tearDown()
+  await wait(1500)
+  walk('demolisher', places.demolisher)
+}
+
+// The bad agent throws up a crooked wall, the guard checks it and it falls down
+async function showBadWork(event) {
+  const wall = new Building('hut', 0)
+  wall.group.position.set(8, 0, 11.5)
+  wall.group.scale.setScalar(0.6)
+  wall.plan.visible = false
+  scene.add(wall.group)
+  extras.add(wall)
+  wall.setWalls('passed')
+  wall.roof.visible = false
+  await walk(event.agentId, { x: 8, z: 14.5 })
+  await wait(700)
+  speak('guard', `${event.why}. It said they all passed.`, 'guard')
+  wall.setWalls('failed')
+  await wait(2600)
+  scene.remove(wall.group)
+  extras.delete(wall)
+}
+const extras = new Set()
+
+async function setStatus(id, status, instant) {
+  const agent = state.agents.get(id)
+  const person = people.get(id)
+  if (!person) return
+  person.pause?.()
+  if (status === 'stopped' && !agent.bad) person.pause = pin(el('div', 'name', 'Stopped'), person.body.position, 3)
+  if (status === 'dungeon') return walk(id, cellOf(id), instant || calm)
+  if (status === 'free' && !agent.bad) { walk(id, homeOf(agent), instant || calm); return }
+  if (status === 'exiled') {
+    if (!instant) await walk(id, places.outside)
+    removePerson(id)
+  }
+}
+
+// History is shown at once. Live events wait their turn, so people can follow them
+export function showEvent(event, instant = false) {
+  if (instant) return void show(event, true)
+  // STOP must look as instant as it is
+  if (event.type === 'agent.status' && ['stopped', 'working'].includes(event.status) && !state.agents.get(event.agentId).bad) return void setStatus(event.agentId, event.status, false)
+  queue.push(event)
+  if (!busy) work()
+}
+
+async function work() {
+  busy = true
+  while (queue.length) {
+    try { await show(queue.shift(), false) } catch (error) { console.error(error) }
+  }
+  busy = false
+}
+
+// ---------- Scroll icon ----------
+
+const calls = new Map()
+export function showScrolls() {
+  for (const [id, unpin] of calls) if (!state.scrolls.has(id)) { unpin(); calls.delete(id) }
+  for (const scroll of state.scrolls.values()) {
+    const person = people.get(scroll.agentId)
+    if (calls.has(scroll.id) || !person) continue
+    const button = el('button', 'call', '!')
+    button.type = 'button'
+    button.setAttribute('aria-label', `${person.agent.name} needs you: ${scroll.title}`)
+    button.onclick = () => onPick.scroll(scroll.id)
+    calls.set(scroll.id, pin(button, person.body.position, 3, person))
+  }
+}
+
+// ---------- Camera ----------
+
+function lookAt(x, z, height) { Object.assign(view, { toX: x, toZ: z, toHeight: height }) }
+
+export function focus(projectId) {
+  const plot = plots.get(projectId)
+  if (plot) lookAt(plot.x * 0.35 + 1, plot.z * 0.7 + 6, 29 - plot.z * 0.5)
+  else lookAt(0, 9, 26)
+}
+
+export function wholeKingdom() {
+  const lowest = Math.min(0, ...[...plots.values()].map((plot) => plot.z))
+  lookAt(0, (lowest + 16) / 2, Math.max(44, (16 - lowest) * 1.3))
+}
+
+export function onPicked(handlers) { onPick = handlers }
+
+const pointers = { down: false }
+canvas.addEventListener('pointerdown', (e) => { pointers.down = true; canvas.setPointerCapture(e.pointerId) })
+canvas.addEventListener('pointerup', () => (pointers.down = false))
+canvas.addEventListener('pointercancel', () => (pointers.down = false))
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointers.down) return
+  const scale = view.height / innerHeight
+  const across = e.movementX * scale
+  const down = e.movementY * scale * 1.35
+  view.toX -= across * 0.76 + down * 0.65
+  view.toZ -= down * 0.76 - across * 0.65
+})
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault()
+  view.toHeight = Math.min(80, Math.max(12, view.toHeight * (1 + Math.sign(e.deltaY) * 0.12)))
+}, { passive: false })
+
+function resize() {
+  renderer.setSize(Math.round(pixelRows * innerWidth / innerHeight), pixelRows, false)
+}
+addEventListener('resize', resize)
+resize()
+
+// The guard is always at its post. It is part of the network, not an agent that can be hired
+addPerson({ id: 'guard', name: 'Guard', skills: ['guard'], bad: false }, places.guard)
+people.get('guard').body.rotation.y = 0.6
+// The demolisher only moves when a person sends it
+addPerson({ id: 'demolisher', name: 'Demolisher', skills: ['demolish'], bad: false }, places.demolisher)
+
+const clock = new THREE.Timer()
+renderer.setAnimationLoop((now) => {
+  clock.update(now)
+  const seconds = Math.min(0.1, clock.getDelta())
+  movePeople(seconds, clock.getElapsed())
+  for (const building of buildings.values()) building.update(seconds)
+  for (const wall of extras) wall.update(seconds)
+  const ease = calm ? 1 : 1 - Math.exp(-seconds * 4)
+  view.x += (view.toX - view.x) * ease
+  view.z += (view.toZ - view.z) * ease
+  view.height += (view.toHeight - view.height) * ease
+  const half = view.height / 2
+  const wide = half * innerWidth / innerHeight
+  Object.assign(camera, { left: -wide, right: wide, top: half, bottom: -half })
+  camera.position.set(view.x + 32, 46, view.z + 38)
+  camera.lookAt(view.x, 0, view.z)
+  camera.updateProjectionMatrix()
+  camera.updateMatrixWorld()
+  renderer.render(scene, camera)
+  placeTags()
+})

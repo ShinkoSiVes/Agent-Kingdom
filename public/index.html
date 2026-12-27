@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Kingdom</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/menu.css">
+  <script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <canvas id="world" aria-label="The kingdom, seen from above"></canvas>
+  <div id="tags"></div>
+
+  <header class="bar">
+    <h1>Agent Kingdom</h1>
+    <button id="mode" type="button" title="Change which AI the agents use"></button>
+    <nav>
+      <button id="view" type="button">See whole kingdom</button>
+      <button id="manage" type="button">Manage agents</button>
+      <button id="attacks" type="button">Run an attack</button>
+      <button id="stop-all" type="button" class="danger">Stop everyone</button>
+    </nav>
+  </header>
+
+  <aside id="agents" class="panel" aria-label="Agents"></aside>
+  <aside class="panel" id="history" aria-label="What happened and why">
+    <h2>What happened, and why</h2>
+    <ol id="log"></ol>
+  </aside>
+
+  <form id="ask" class="ask">
+    <p id="team" class="team"></p>
+    <label for="request">What should the agents build?</label>
+    <div>
+      <input id="request" maxlength="400" autocomplete="off" placeholder="A small tool with clear right answers">
+      <button type="submit" class="main">Start</button>
+    </div>
+    <p id="notice" role="status"></p>
+  </form>
+
+  <dialog id="dialog"></dialog>
+</body>
+</html>

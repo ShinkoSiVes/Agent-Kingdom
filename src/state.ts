@@ -1,0 +1,61 @@
+import type { Agent, KingdomEvent, Project, Review, Scroll } from './types.ts'
+
+export interface State {
+  agents: Map<string, Agent>
+  projects: Map<string, Project>
+  scrolls: Map<string, Scroll>
+  reviews: Review[]
+}
+
+export function emptyState(): State {
+  return { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [] }
+}
+
+// The only place where state changes. The same events always give the same state
+export function applyEvent(state: State, event: KingdomEvent): void {
+  switch (event.type) {
+    case 'agent.joined':
+      state.agents.set(event.agent.id, { ...event.agent })
+      break
+    case 'agent.status':
+      state.agents.get(event.agentId)!.status = event.status
+      break
+    case 'agent.edited':
+      Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear })
+      break
+    case 'agent.task': {
+      const agent = state.agents.get(event.agentId)!
+      agent.doing = event.doing
+      agent.plan = event.plan
+      break
+    }
+    case 'stars.changed':
+      state.agents.get(event.agentId)!.stars = event.stars
+      break
+    case 'review.posted':
+      state.reviews.push(event.review)
+      break
+    case 'project.opened':
+      state.projects.set(event.project.id, structuredClone(event.project))
+      break
+    case 'project.planned': {
+      const project = state.projects.get(event.projectId)!
+      project.blueprint = event.blueprint
+      project.title = event.blueprint.title
+      project.size = event.size
+      break
+    }
+    case 'project.status':
+      state.projects.get(event.projectId)!.status = event.status
+      break
+    case 'part.state':
+      state.projects.get(event.projectId)!.parts[event.part] = { agentId: event.agentId, state: event.state }
+      break
+    case 'scroll.opened':
+      state.scrolls.set(event.scroll.id, event.scroll)
+      break
+    case 'scroll.answered':
+      state.scrolls.delete(event.scrollId)
+      break
+  }
+}

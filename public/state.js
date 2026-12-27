@@ -1,0 +1,62 @@
+// The browser's own copy of the kingdom, rebuilt from the same events the server writes
+export const state = { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], checks: new Map() }
+
+export function applyEvent(event) {
+  const agent = state.agents.get(event.agentId)
+  const project = state.projects.get(event.projectId)
+  switch (event.type) {
+    case 'agent.joined': state.agents.set(event.agent.id, { ...event.agent }); break
+    case 'agent.status': agent.status = event.status; break
+    case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear }); break
+    case 'agent.task': agent.doing = event.doing; agent.plan = event.plan; agent.doingWhy = event.why; break
+    case 'stars.changed': agent.stars = event.stars; agent.starsWhy = event.why; break
+    case 'review.posted': state.reviews.push(event.review); break
+    case 'project.opened': state.projects.set(event.project.id, structuredClone(event.project)); break
+    case 'project.planned': Object.assign(project, { blueprint: event.blueprint, title: event.blueprint.title, size: event.size }); break
+    case 'project.status': project.status = event.status; break
+    case 'part.state': project.parts[event.part] = { agentId: event.agentId, state: event.state }; break
+    case 'part.checked': state.checks.set(`${event.projectId}/${event.part}`, event.results); break
+    case 'scroll.opened': state.scrolls.set(event.scroll.id, event.scroll); break
+    case 'scroll.answered': state.scrolls.delete(event.scrollId); break
+  }
+}
+
+const nameOf = (id) => state.agents.get(id)?.name ?? 'Someone'
+
+// One plain sentence per event, or null when it is too small to mention
+export function describe(event) {
+  const project = state.projects.get(event.projectId)
+  const who = nameOf(event.agentId ?? event.scroll?.agentId)
+  switch (event.type) {
+    case 'agent.joined': return { text: `${event.agent.name} joined the kingdom`, tone: '' }
+    case 'agent.status': return {
+      working: { text: `${who} started working`, tone: '' },
+      free: { text: `${who} is free again`, tone: '' },
+      stopped: { text: `${who} was stopped`, tone: 'you' },
+      dungeon: { text: `${who} was sent to the dungeon`, tone: 'trouble' },
+      exiled: { text: `${who} was exiled`, tone: 'you' }
+    }[event.status]
+    case 'agent.task': return event.doing ? { text: `${who}: ${event.doing}`, tone: '' } : null
+    case 'agent.edited': return { text: `You edited ${who}`, tone: 'you' }
+    case 'agent.said': return { text: `${who}${event.toId ? ` to ${nameOf(event.toId)}` : ''}: “${event.text}”`, tone: '' }
+    case 'stars.changed': return { text: `${who} ${event.delta > 0 ? 'gained' : 'lost'} ${Math.abs(event.delta)} stars, now ${event.stars}`, tone: event.delta > 0 ? 'good' : 'trouble' }
+    case 'directory.searched': return { text: `${who} searched the directory`, tone: '' }
+    case 'message.refused': return { text: `The guard refused a message from ${nameOf(event.realId)}`, tone: 'trouble' }
+    case 'review.posted': return { text: `${nameOf(event.review.from)} reviewed ${nameOf(event.review.about)}: “${event.review.text}”`, tone: '' }
+    case 'project.opened': return { text: 'You gave the kingdom a new project', tone: 'you' }
+    case 'project.planned': return { text: `The blueprint for ${event.blueprint.title} is drawn`, tone: '' }
+    case 'project.status': return {
+      building: { text: 'Building started', tone: '' },
+      done: { text: 'The building is finished', tone: 'good' },
+      cancelled: { text: 'The project was cancelled', tone: 'trouble' },
+      demolished: { text: `${project?.title ?? 'A building'} was torn down`, tone: 'you' }
+    }[event.status] ?? null
+    case 'part.state': return event.state === 'working' ? null : { text: `The ${event.part} ${event.state === 'passed' ? (event.part === 'walls' ? 'stand' : 'is done') : 'failed'}`, tone: event.state === 'passed' ? 'good' : 'trouble' }
+    case 'part.checked': return { text: `The guard checked ${who}'s work`, tone: event.results.every((r) => r.passed) ? 'good' : 'trouble' }
+    case 'scroll.opened': return { text: `${who} needs a decision from you`, tone: 'you' }
+    case 'scroll.answered': return { text: 'The scroll was answered', tone: 'you' }
+    case 'attack.started': return { text: `${who} started an attack`, tone: 'trouble' }
+    case 'attack.ended': return { text: event.report.blocked ? 'The attack was blocked' : 'The attack got through', tone: event.report.blocked ? 'good' : 'trouble' }
+  }
+  return null
+}

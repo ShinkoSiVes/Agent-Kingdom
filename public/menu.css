@@ -1,0 +1,15 @@
+#menu { width: min(560px, calc(100vw - 24px)); }
+#menu::backdrop { background: #0b102066; }
+#menu h2 { font-size: 26px; }
+#menu fieldset { border: 0; margin: 14px 0 0; padding: 0; }
+#menu legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+#menu .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#menu .choices label { display: flex; gap: 9px; align-items: flex-start; margin: 0; padding: 9px 10px; background: #fff8e6; border: 2px solid #a98a58; cursor: pointer; }
+#menu .choices label:has(:checked) { border-color: #3b2a17; background: #ffe7a3; }
+#menu .choices input { width: auto; margin: 4px 0 0; flex: none; }
+#menu b { display: block; }
+#menu small { display: block; font-weight: 400; color: #5d4930; line-height: 1.35; }
+#menu .problem { color: #a11f1f; font-weight: 600; margin-top: 8px; }
+#menu .problem:empty { display: none; }
+#menu .connected { margin-top: 12px; font-weight: 600; }
+@media (max-width: 480px) { #menu .choices { grid-template-columns: 1fr; } }

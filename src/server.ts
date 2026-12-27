@@ -1,0 +1,182 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { extname, join, normalize, sep } from 'node:path'
+import { attackNames, type AttackName } from './attacks.ts'
+import { openKingdom } from './kingdom.ts'
+import { RecordingModel, ReplayModel, type Model } from './model.ts'
+import { Connection } from './providers.ts'
+import { settings } from './settings.ts'
+import type { Skill, WhenUnclear } from './types.ts'
+
+const root = join(import.meta.dirname, '..')
+const startsInReplay = process.argv.includes('--replay')
+const recordingFile = join(root, 'recordings', 'demo.json')
+const dataFolder = join(root, 'data', startsInReplay ? 'replay' : 'live')
+const kingdom = openKingdom(dataFolder)
+const { log, registry, controls, attacks, workshop } = kingdom
+
+const fileTypes: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8'
+}
+const publicSkills: Record<string, string[]> = {
+  plan: ['Write blueprints', 'Pick partners', 'Raise scrolls'],
+  code: ['Write code', 'Object to a blueprint'],
+  'front-end': ['Make pages']
+}
+const port = Number(process.env.PORT) || settings.port
+let projectRunning = false
+
+// Watching the recorded run needs no AI account. Otherwise the agents use the account the person connected
+let replaying = startsInReplay
+const pages = new Set<ServerResponse>()
+const connection = new Connection(() => pages.forEach(sendConnection))
+const connectionView = () => (replaying ? { ...connection.view(), provider: 'recording' } : connection.view())
+const sendConnection = (page: ServerResponse) => page.write(`event: connection\ndata: ${JSON.stringify(connectionView())}\n\n`)
+
+function onlyBetweenProjects(): void {
+  if (projectRunning) throw new BadRequest('Finish or cancel the current project first')
+}
+
+// A mistake by the person using the page, told back to them in plain words
+class BadRequest extends Error {}
+
+// Every button on the page calls one of these
+const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
+  connect: async ({ provider, key }) => {
+    onlyBetweenProjects()
+    if (provider === 'recording') {
+      connection.forget()
+      replaying = true
+      return pages.forEach(sendConnection)
+    }
+    await connection.connect(String(provider), typeof key === 'string' ? key : '')
+    replaying = false
+    pages.forEach(sendConnection)
+  },
+  choose: ({ model }) => {
+    onlyBetweenProjects()
+    connection.choose(String(model))
+  },
+  forget: () => {
+    onlyBetweenProjects()
+    replaying = false
+    connection.forget()
+  },
+  project: ({ request }) => {
+    const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
+    if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
+    const model: Model = replaying ? new ReplayModel(recordingFile) : new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), wanted)
+    projectRunning = true
+    workshop.run(wanted, model).finally(() => (projectRunning = false))
+  },
+  change: ({ projectId, wish }) => {
+    if (replaying) throw new BadRequest('Changes need live agents, and this is a recorded run')
+    if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
+    const id = text(projectId, 'project', 20)
+    if (log.state.projects.get(id)?.status !== 'done') throw new BadRequest('Only a finished building can be changed')
+    const wanted = text(wish, 'change you want', 400)
+    projectRunning = true
+    workshop.change(id, wanted, connection.open()).finally(() => (projectRunning = false))
+  },
+  scroll: ({ id, choice, answers, edit }) => controls.answer(text(id, 'scroll', 20), text(choice, 'answer', 20), answers, edit),
+  stop: ({ agentId }) => controls.stop(text(agentId, 'agent', 20)),
+  resume: ({ agentId }) => controls.resume(text(agentId, 'agent', 20)),
+  'stop-all': () => controls.stopAll(),
+  'resume-all': () => controls.resumeAll(),
+  demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
+  exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
+  edit: ({ agentId, style, whenUnclear }) => {
+    if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
+    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear))
+  },
+  recruit: ({ name, owner, skill, style, whenUnclear }) => {
+    const allowedTo = publicSkills[String(skill)]
+    if (!allowedTo) throw new BadRequest('Pick a skill')
+    const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: text(style || 'No special instructions', 'instructions', 600) }
+    return registry.join({ ...card, skills: [skill as Skill], allowedTo, whenUnclear: unclearSetting(whenUnclear) }, 'You added it').id
+  },
+  attack: async ({ name }) => {
+    if (!attackNames.includes(name as AttackName)) throw new BadRequest('Unknown attack')
+    return attacks.run(name as AttackName)
+  }
+}
+
+const unclearSetting = (value: unknown): WhenUnclear => (value === 'asks' ? 'asks' : 'decides')
+
+function text(value: unknown, what: string, longest: number): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!clean) throw new BadRequest(`Fill in the ${what}`)
+  if (clean.length > longest) throw new BadRequest(`The ${what} can be at most ${longest} characters`)
+  return clean
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url ?? '/', `http://localhost:${port}`)
+    // Only this computer may talk to the server, whatever name the request arrives under
+    if (!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host ?? '')) return send(res, 403, { error: 'Open this on localhost' })
+    if (req.method === 'POST' && url.pathname.startsWith('/api/')) return await act(req, res, url.pathname.slice(5))
+    if (url.pathname === '/api/events') return stream(req, res)
+    if (url.pathname.startsWith('/built/')) return await sendFile(res, join(dataFolder, 'projects'), url.pathname.slice(7), true)
+    if (url.pathname.startsWith('/three/')) return await sendFile(res, join(root, 'node_modules', 'three', 'build'), url.pathname.slice(7))
+    await sendFile(res, join(root, 'public'), url.pathname === '/' ? 'index.html' : url.pathname)
+  } catch (error) {
+    console.error(error)
+    if (!res.headersSent) send(res, 500, { error: 'Something broke on the server' })
+  }
+})
+
+async function act(req: IncomingMessage, res: ServerResponse, name: string): Promise<void> {
+  const action = Object.hasOwn(actions, name) ? actions[name] : undefined
+  if (!action) return send(res, 404, { error: 'No such action' })
+  // Other websites cannot send JSON here without the browser asking first
+  if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: 'Send JSON' })
+  let raw = ''
+  for await (const chunk of req) {
+    raw += chunk
+    if (raw.length > 30_000) return send(res, 413, { error: 'Too long' })
+  }
+  try {
+    send(res, 200, { ok: true, result: (await action(JSON.parse(raw || '{}'))) ?? null })
+  } catch (error) {
+    send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
+  }
+}
+
+// Sends the whole history first, then every new event as it happens
+function stream(req: IncomingMessage, res: ServerResponse): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+  const demoRequest = existsSync(recordingFile) ? new ReplayModel(recordingFile).request : ''
+  res.write(`event: hello\ndata: ${JSON.stringify({ demoRequest, events: log.events })}\n\n`)
+  const stopListening = log.listen((event) => res.write(`data: ${JSON.stringify(event)}\n\n`))
+  pages.add(res)
+  sendConnection(res)
+  req.on('close', () => {
+    pages.delete(res)
+    stopListening()
+  })
+}
+
+async function sendFile(res: ServerResponse, folder: string, path: string, builtByAgents = false): Promise<void> {
+  const file = normalize(join(folder, decodeURIComponent(path)))
+  if (!file.startsWith(folder + sep) || !existsSync(file)) return send(res, 404, { error: 'Not found' })
+  const headers: Record<string, string> = { 'content-type': fileTypes[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' }
+  if (builtByAgents) {
+    // Pages made by agents are locked in: own code only, and no calls to anywhere
+    headers['content-security-policy'] = "sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'"
+    headers['access-control-allow-origin'] = '*'
+  }
+  res.writeHead(200, headers).end(await readFile(file))
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+}
+
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Agent Kingdom is open at http://localhost:${port} (${startsInReplay ? 'replay' : 'live'})`)
+})

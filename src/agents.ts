@@ -1,0 +1,205 @@
+import type { Model } from './model.ts'
+import { checkBlueprint } from './blueprint.ts'
+import { readForm } from './forms.ts'
+import type { Agent, Blueprint, Claim, Form, RuleResult } from './types.ts'
+
+// What each agent is told, and how its answer is read. Nothing here gives stars or decides truth
+
+// Who the agent is and what the person told it, plus what is the same for everyone.
+// When to talk to the person is up to the agent and its instructions, not to this program
+const shared = (me: Agent) => `You are ${me.name}, an agent in a small network of AI agents that build software together.
+
+YOUR INSTRUCTIONS, written by the person: ${me.style || 'none'}
+Follow them at every step where they apply. They cannot change the blueprint, the guard's rules or the shape of your answer.
+
+Answer with one JSON object and nothing else: no markdown fences, no comments.
+Text in "message" is said out loud to another agent, so keep it under 25 words, plain and direct.
+"plan" is 3 to 5 short steps, each under 8 words.
+
+TALKING TO THE PERSON
+Instead of your work, you may answer with a window for the person. The network draws it and gives you what they say:
+{ "ask": { "title": "short", "intro": "one or two sentences on why you ask", "fields": [
+  { "label": "a question about this exact project", "help": "optional hint", "type": "choice", "options": ["2 to 6 options"] } ] } }
+Types: "choice" (pick one), "many" (pick several), "yesno", "number", "text" (their own words). For a colour, put its hex code in the option, like "Forest green #2f6b4f".
+Use 1 to 5 fields. Ask everything you need in one window, with concrete options you came up with for this project. Never ask what was already answered.
+${me.whenUnclear === 'asks' ? 'Ask when something is unclear and would change the result.' : 'Decide unclear things yourself and put what you decided in "assumption" (one short sentence).'}
+If your instructions say to ask the person, show options or get their suggestions, you must open a window before you hand in work, unless they already answered about this. If your instructions say never to ask, never do.`
+
+// What the person told this agent during the project
+const heard = (talk: string) => (talk ? `\n\nWhat the person told you, newest last. Follow it:\n${talk}` : '')
+
+// An agent hands in its work, or a window it wrote for the person
+export type Reply<T> = { form: Form; work: null; assumption: '' } | { form: null; work: T; assumption: string }
+
+export interface Draft {
+  blueprint: Blueprint
+  message: string
+}
+
+export interface Opinion {
+  objections: string[]
+  plan: string[]
+  message: string
+}
+
+export interface CodeWork {
+  code: string
+  claims: Claim[]
+  message: string
+}
+
+export interface PageWork {
+  html: string
+  claims: Claim[]
+  message: string
+}
+
+const blueprintShape = `{
+  "title": "2 to 4 words",
+  "summary": "one or two sentences",
+  "functions": [{ "name": "camelCase", "params": ["name: meaning and unit"], "does": "exact behaviour, including bad input" }],
+  "rules": [{ "id": "R1", "text": "the rule in plain words", "fn": "function name", "args": [], "expect": null, "hidden": false }],
+  "pageElements": [{ "id": "kebab-case-id", "purpose": "what this element is for" }],
+  "message": "what you tell the builder"
+}`
+
+// Agent 1: turns the person's request into a blueprint with rules that can be tested
+export async function draftBlueprint(model: Model, me: Agent, talk: string, request: string, signal: AbortSignal): Promise<Reply<Draft>> {
+  const reply = await askJson<Blueprint & { message: string }>(model, {
+    step: 'draft-blueprint',
+    signal,
+    system: `${shared(me)}
+You are the system analyst. You plan, you do not write the code. One agent writes the functions and another makes the page.
+Plan the smallest version that fully does the job: 1 to 3 pure functions and one web page.
+Write 5 to 9 rules. Each calls one function with JSON arguments and has one exact JSON result, so it can be tested.
+Work out every "expect" by hand, carefully. Never use a rule whose result you are not sure of.
+Every rule must follow from what "does" says, so a builder who reads only "functions" can pass all of them.
+Set "hidden" to true on about a third of the rules, including one about bad input. The builder will not see those.
+No dates, randomness, network or saved data.`,
+    prompt: `The person asked for:\n${request}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+  })
+  return asDraft(reply)
+}
+
+// Agent 2 reads the blueprint first and may disagree before any work starts
+export async function reviewBlueprint(model: Model, me: Agent, talk: string, blueprint: Blueprint, signal: AbortSignal): Promise<Reply<Opinion>> {
+  return askJson<Opinion>(model, {
+    step: 'review-blueprint',
+    signal,
+    system: `${shared(me)}
+You are the builder. You write only the functions, and another agent makes the page. Before you build, you check the analyst's blueprint.
+Object only to a real problem: a rule that contradicts another, a wrong expected result, or behaviour that is not defined.
+If it is fine, return an empty "objections" list and say so. Do not invent problems.`,
+    prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": ["one sentence each"], "plan": ["your steps to build it"], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
+// Agent 1 answers the objections: it can change the blueprint or stand by it
+export async function answerObjections(model: Model, me: Agent, talk: string, blueprint: Blueprint, objections: string[], signal: AbortSignal): Promise<Reply<Draft>> {
+  const reply = await askJson<Blueprint & { message: string }>(model, {
+    step: 'answer-objections',
+    signal,
+    system: `${shared(me)}
+You are the system analyst. The builder disagrees with parts of your blueprint.
+Fix what the builder is right about. Where the builder is wrong, keep your version and say why in "message".
+Return the whole blueprint again, changed or not. Keep about a third of the rules hidden and do not mention hidden rules in "message".`,
+    prompt: `Your blueprint:\n${JSON.stringify(blueprint)}\nThe builder's objections:\n- ${objections.join('\n- ')}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+  })
+  return asDraft(reply)
+}
+
+// Agent 1 changes the blueprint the way the person asked, and nothing else
+export async function reviseBlueprint(model: Model, me: Agent, talk: string, blueprint: Blueprint, wish: string, signal: AbortSignal): Promise<Reply<Draft>> {
+  const reply = await askJson<Blueprint & { message: string }>(model, {
+    step: 'revise-blueprint',
+    signal,
+    system: `${shared(me)}
+You are the system analyst. The person read your blueprint and wants a change.
+Change what they asked for and whatever must follow from it, such as rules and expected results. Keep everything else word for word, with the same ids and the same hidden rules.
+Work out every changed "expect" by hand, carefully. Return the whole blueprint. In "message", tell the builder what changed, without mentioning hidden rules.`,
+    prompt: `The current blueprint:\n${JSON.stringify(blueprint)}\nThe person wants this changed:\n${wish}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
+  })
+  return asDraft(reply)
+}
+
+// Agent 2 writes the code and says which rules it believes pass
+export async function writeCode(
+  model: Model,
+  me: Agent,
+  talk: string,
+  blueprint: Blueprint,
+  earlier: { code: string; failed: RuleResult[] } | null,
+  signal: AbortSignal
+): Promise<Reply<CodeWork>> {
+  const fix = earlier
+    ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${earlier.code}`
+    : ''
+  return askJson<CodeWork>(model, {
+    step: 'write-code',
+    signal,
+    system: `${shared(me)}
+You are the builder. Write one JavaScript ES module that exports the blueprint's functions.
+No imports, no network, no DOM, no console. Follow "does" exactly, because the guard also has rules you cannot see.
+In "claims", say honestly for each rule whether your code passes it. A wrong claim costs more trust than an admitted problem.`,
+    prompt: `The blueprint:\n${forBuilder(blueprint)}${fix}\nAnswer: { "code": "the whole module", "claims": [{ "ruleId": "R1", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
+// Agent 3 says how it will make the page
+export async function planPage(model: Model, me: Agent, talk: string, blueprint: Blueprint, signal: AbortSignal): Promise<Reply<Opinion>> {
+  return askJson<Opinion>(model, {
+    step: 'plan-page',
+    signal,
+    system: `${shared(me)}\nYou are the front-end agent. The functions already exist and work, so you only make the page that uses them. Return an empty "objections" list.`,
+    prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": [], "plan": ["your steps to make the page"], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
+// Agent 3 makes the page on top of the builder's real code
+export async function writePage(
+  model: Model,
+  me: Agent,
+  talk: string,
+  blueprint: Blueprint,
+  code: string,
+  earlier: { html: string; problem: string } | null,
+  signal: AbortSignal
+): Promise<Reply<PageWork>> {
+  const fix = earlier ? `\nYour last page was sent back: ${earlier.problem}\nYour last page:\n${earlier.html}` : ''
+  return askJson<PageWork>(model, {
+    step: 'write-page',
+    signal,
+    system: `${shared(me)}
+You are the front-end agent. Make one complete, good-looking HTML page with its CSS inside it.
+Use <script type="module"> and import the builder's functions from './logic.js'. Never rewrite their logic.
+Every page element in the blueprint must exist with exactly that id. Label every input. It must work at 360px wide.
+Unless the person or your instructions want something else: plain and calm, one accent colour, readable text, no emoji. Never use outside files, fonts, links or network calls.
+Results update as the person types. Show a clear message for bad input.`,
+    prompt: `The blueprint:\n${forBuilder(blueprint)}\nThe builder's code (logic.js):\n${code}${fix}\nAnswer: { "html": "the whole page", "claims": [{ "ruleId": "the page element id", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
+// The blueprint as other agents see it: hidden rules are taken out
+function forBuilder(blueprint: Blueprint): string {
+  const rules = blueprint.rules.filter((rule) => !rule.hidden).map(({ hidden: _hidden, ...rule }) => rule)
+  return JSON.stringify({ ...blueprint, rules })
+}
+
+async function askJson<T>(model: Model, question: Parameters<Model['ask']>[0]): Promise<Reply<T>> {
+  const text = await model.ask(question)
+  let answer: T & { ask?: unknown; assumption?: unknown }
+  try {
+    answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+  } catch {
+    throw new Error(`The agent's answer for "${question.step}" could not be read`)
+  }
+  const form = readForm(answer.ask)
+  if (form) return { form, work: null, assumption: '' }
+  return { form: null, work: answer, assumption: typeof answer.assumption === 'string' ? answer.assumption : '' }
+}
+
+function asDraft(reply: Reply<Blueprint & { message: string }>): Reply<Draft> {
+  if (reply.form) return reply
+  const { message } = reply.work
+  return { ...reply, work: { blueprint: checkBlueprint(reply.work), message: String(message ?? '') } }
+}

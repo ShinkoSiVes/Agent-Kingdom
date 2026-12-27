@@ -1,0 +1,505 @@
+import { applyEvent, describe, state } from './state.js'
+import { outfitOf } from './models.js'
+import { openMenu, setUpMenu, summary, updateMenu } from './menu.js'
+import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
+
+const $ = (selector) => document.querySelector(selector)
+const dialog = $('#dialog')
+const skillNames = { plan: 'Planning', code: 'Coding', 'front-end': 'Front end' }
+const statusNames = { free: 'Free', working: 'Working', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Exiled' }
+let replaying = false
+let demoRequest = ''
+let wide = false
+
+// Builds an element. Text always goes in as text, because agents write a lot of it
+function h(tag, props = {}, ...children) {
+  const element = Object.assign(document.createElement(tag), props)
+  element.append(...tidy(children))
+  return element
+}
+
+// Flattens lists and drops the parts a condition left out
+const tidy = (children) => children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false)
+
+async function send(action, body = {}) {
+  const response = await fetch(`/api/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const answer = await response.json()
+  if (!response.ok) throw new Error(answer.error)
+  return answer.result
+}
+
+function notice(text) {
+  $('#notice').textContent = text
+}
+
+// For buttons where the only thing that can go wrong is worth one line
+const press = (action, body) => () => send(action, body).then(() => notice(''), (error) => notice(error.message))
+
+// ---------- Agent cards ----------
+
+const openCards = new Set()
+
+function drawAgents() {
+  const shown = [...state.agents.values()].filter((agent) => agent.status !== 'exiled' && (!agent.bad || agent.status === 'dungeon' || agent.skills.length && agent.status === 'free'))
+  // Whoever is busy comes first, then those standing by, then the rest
+  const rank = (agent) => (agent.doing && !/^(Waiting|Standing)/.test(agent.doing) ? 0 : agent.doing ? 1 : 2) + (agent.bad ? 3 : 0)
+  shown.sort((a, b) => rank(a) - rank(b))
+  // Only the newest prisoners, or old attacks would push everyone else off the panel
+  const prisoners = shown.filter((agent) => agent.bad).slice(-3)
+  $('#agents').replaceChildren(...shown.filter((agent) => !agent.bad || prisoners.includes(agent)).map(drawCard))
+}
+
+function drawCard(agent) {
+  const working = Boolean(agent.doing)
+  const card = h('details', { className: `card${working ? ' working' : ''}${agent.bad ? ' bad' : ''}`, open: working || openCards.has(agent.id) })
+  card.dataset.id = agent.id
+  const face = h('span', { className: 'face' })
+  face.style.background = outfitOf(agent)
+  card.append(
+    h('summary', { onclick: () => (openCards.has(agent.id) ? openCards.delete(agent.id) : openCards.add(agent.id)) },
+      face,
+      h('span', {}, h('strong', {}, agent.name), h('small', {}, `${agent.skills.map((skill) => skillNames[skill]).join(', ')} · ${statusNames[agent.status]}`)),
+      h('span', { className: 'stars', title: 'Stars' }, `★ ${agent.stars}`)
+    ),
+    h('div', { className: 'card-body' },
+      agent.doing && h('div', { className: 'now' }, h('b', {}, agent.doing), h('small', {}, agent.doingWhy)),
+      agent.plan?.length > 0 && h('div', {}, h('small', {}, 'Its plan'), h('ol', { className: 'plan' }, agent.plan.map((step) => h('li', {}, step)))),
+      h('dl', {},
+        h('dt', {}, 'Owner'), h('dd', {}, agent.owner),
+        h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ')),
+        agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
+        !agent.bad && [h('dt', {}, 'If unclear'), h('dd', {}, agent.whenUnclear === 'asks' ? 'Asks you first' : 'Decides by itself')],
+        agent.starsWhy && [h('dt', {}, 'Last stars'), h('dd', {}, agent.starsWhy)]
+      ),
+      h('div', { className: 'row' },
+        scrollOf(agent) && h('button', { type: 'button', className: 'main', onclick: () => openScroll(scrollOf(agent).id) }, `Answer ${agent.name}`),
+        agent.status === 'stopped' && h('button', { type: 'button', onclick: press('resume', { agentId: agent.id }) }, 'Let it carry on'),
+        ['free', 'working'].includes(agent.status) && h('button', { type: 'button', className: 'danger', onclick: press('stop', { agentId: agent.id }) }, 'Stop'),
+        agent.bad
+          ? h('button', { type: 'button', onclick: () => confirmRemove(agent) }, 'Remove')
+          : h('button', { type: 'button', onclick: () => openManager(agent.id) }, 'Edit')
+      )
+    )
+  )
+  return card
+}
+
+const scrollOf = (agent) => [...state.scrolls.values()].find((scroll) => scroll.agentId === agent.id)
+
+// ---------- Manage agents: add, edit and remove in one place ----------
+
+const examples = [
+  'Ask me for my changes and suggestions before you start.',
+  'Show me three options and let me pick.',
+  'Never ask me. Decide and tell me what you chose.',
+  'Keep everything as small and simple as possible.'
+]
+
+// Pass an agent's ID to edit it, or nothing to add a new one
+function openManager(id = null, message = '') {
+  const agent = state.agents.get(id)
+  const team = [...state.agents.values()].filter((other) => !other.bad && other.status !== 'exiled')
+  const row = (label, small, selected, face, onclick) => {
+    const button = h('button', { type: 'button', className: selected ? 'picked' : '', onclick }, face, h('span', {}, h('b', {}, label), h('small', {}, small)))
+    if (selected) button.setAttribute('aria-current', 'true')
+    return button
+  }
+  const faceOf = (other) => {
+    const face = h('span', { className: 'face' })
+    face.style.background = outfitOf(other)
+    return face
+  }
+  open(
+    h('h2', {}, 'Manage agents'),
+    h('div', { className: 'manager' },
+      h('nav', {},
+        team.map((other) => row(other.name, `${skillNames[other.skills[0]]} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
+        !replaying && row('Add an agent', 'Give it a job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
+      replaying && !agent ? h('p', {}, 'This is a recorded run, so the agents are fixed. Pick one to see how it was set up.') : agentForm(agent, message))
+  )
+}
+
+function agentForm(agent, message) {
+  const locked = replaying
+  const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? '', placeholder: 'Write it like you would tell a person' })
+  const note = h('p', { className: 'saved', textContent: message })
+  note.setAttribute('role', 'status')
+  const problem = h('p', { className: 'error' })
+  const form = h('form', {
+    oninput: () => (note.textContent = ''),
+    onsubmit: async (event) => {
+      event.preventDefault()
+      const values = Object.fromEntries(new FormData(form))
+      try {
+        const id = agent ? agent.id : await send('recruit', values)
+        if (agent) await send('edit', { ...values, agentId: id })
+        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions'))
+        openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.`)
+      } catch (error) { problem.textContent = error.message }
+    }
+  },
+    agent
+      ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. Allowed to: ${agent.allowedTo.join(', ').toLowerCase()}.`)
+      : [
+          h('div', { className: 'pair' },
+            h('label', {}, 'Name', h('input', { name: 'name', maxLength: 16, required: true })),
+            h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
+          h('label', {}, 'Job', h('select', { name: 'skill' }, Object.entries(skillNames).map(([value, label]) => h('option', { value }, label))))
+        ],
+    h('label', {}, 'Instructions', instructions),
+    !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
+      h('button', { type: 'button', onclick: () => { instructions.value = `${instructions.value.trim()} ${example}`.trim(); note.textContent = ''; instructions.focus() } }, example))),
+    h('label', {}, 'When something is unclear', h('select', { name: 'whenUnclear', disabled: locked },
+      h('option', { value: 'decides', selected: agent?.whenUnclear !== 'asks' }, 'It decides and says what it chose'),
+      h('option', { value: 'asks', selected: agent?.whenUnclear === 'asks' }, 'It asks me'))),
+    problem, note,
+    h('div', { className: 'row' },
+      !locked && h('button', { type: 'submit', className: 'main' }, agent ? 'Save' : 'Add agent'),
+      closeButton(),
+      agent && !locked && h('button', { type: 'button', className: 'danger end', onclick: () => confirmRemove(agent) }, 'Remove'))
+  )
+  return form
+}
+
+// Waits for the server's event to reach this page, so the screen shows what was really saved
+async function arrived(check) {
+  for (let i = 0; i < 40 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
+function confirmRemove(agent) {
+  open(
+    h('h2', {}, `Remove ${agent.name}?`),
+    h('p', {}, `${agent.name} is exiled for good. Its key stops working and nobody can use its name again. Everything it did stays in the history.${agent.doing ? ' It is working right now, so the current project may be cancelled.' : ''}`),
+    h('div', { className: 'row' },
+      h('button', { type: 'button', className: 'danger', onclick: () => { press('exile', { agentId: agent.id })(); dialog.close() } }, `Remove ${agent.name}`),
+      h('button', { type: 'button', onclick: () => (agent.bad ? dialog.close() : openManager(agent.id)) }, 'Keep it'))
+  )
+}
+
+// ---------- History ----------
+
+function addToLog(event) {
+  const line = describe(event)
+  if (!line) return
+  const list = $('#log')
+  const time = h('time', { dateTime: event.at, title: new Date(event.at).toLocaleString() }, clock(event.at))
+  list.prepend(h('li', { className: line.tone }, time, line.text, h('small', {}, event.why)))
+  while (list.children.length > 250) list.lastChild.remove()
+  // The newest line is on top, so go back there whenever something happens
+  $('#history').scrollTop = 0
+}
+
+// Today shows only the time. Older lines also show the day
+function clock(at) {
+  const date = new Date(at)
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`
+}
+
+// ---------- Dialogs ----------
+
+function open(...content) {
+  dialog.replaceChildren(...tidy(content))
+  if (!dialog.open) dialog.showModal()
+  dialog.scrollTop = 0
+}
+
+const closeButton = (label = 'Close') => h('button', { type: 'button', onclick: () => dialog.close() }, label)
+
+function appFrame(projectId, page = 'index.html') {
+  const frame = h('iframe', { src: `/built/${projectId}/${page}?${Date.now()}`, title: 'The app the agents made' })
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms')
+  return frame
+}
+
+// `changed` lists the parts that differ from the version you saw before
+function blueprintDetails({ functions, rules, pageElements }, changed = []) {
+  const mark = (part) => changed.includes(part) && h('span', { className: 'pill new' }, 'Changed')
+  const gone = (kind, what) => changed.includes(`${kind}:removed`) && h('p', {}, h('span', { className: 'pill new' }, `${what} removed`))
+  return [
+    ['title', 'summary'].some((part) => changed.includes(part)) && h('p', {}, h('span', { className: 'pill new' }, 'Title or summary changed')),
+    h('h3', {}, 'What the code does'),
+    h('ul', {}, functions.map((fn) => h('li', {}, h('b', {}, fn.name), `: ${fn.does} `, mark(`function:${fn.name}`)))),
+    h('h3', {}, 'Rules the guard will test'),
+    h('ul', {}, rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden from the builder'), ' ', mark(`rule:${rule.id}`)))),
+    gone('rule', 'A rule was'),
+    h('h3', {}, 'What the page shows'),
+    h('ul', {}, pageElements.map((element) => h('li', {}, `${element.purpose} `, mark(`element:${element.id}`)))),
+    gone('element', 'A page element was')
+  ]
+}
+
+// Two ways to edit: tell the analyst, or change the words and expected results yourself
+function openBlueprintEdit(scroll) {
+  const { blueprint } = state.projects.get(scroll.projectId)
+  const analyst = state.agents.get(scroll.agentId).name
+  const area = (value, maxLength, rows = 2) => h('textarea', { value, maxLength, rows })
+  const remove = (what) => {
+    const input = h('input', { type: 'checkbox' })
+    return { input, element: h('label', { className: 'remove' }, input, `Remove this ${what}`) }
+  }
+  const submit = (problem, body) => async (event) => {
+    event.preventDefault()
+    try {
+      await send('scroll', { id: scroll.id, choice: 'edit', ...body() })
+      dialog.close()
+    } catch (error) { problem.textContent = error.message }
+  }
+
+  const wish = h('textarea', { rows: 2, maxLength: 500, required: true, placeholder: 'For example: also show the tip for each person' })
+  const wishProblem = h('p', { className: 'error' })
+  const title = h('input', { value: blueprint.title, maxLength: 80 })
+  const summary = area(blueprint.summary, 600)
+  const functions = blueprint.functions.map((fn) => ({ fn, does: area(fn.does, 3000, 4) }))
+  const rules = blueprint.rules.map((rule) => ({ rule, text: area(rule.text, 300, 1), expect: h('input', { value: JSON.stringify(rule.expect), className: 'code' }), gone: remove('rule') }))
+  const elements = blueprint.pageElements.map((element) => ({ element, purpose: area(element.purpose, 300, 1), gone: remove('element') }))
+  const problem = h('p', { className: 'error' })
+  const byId = (items, key, value) => Object.fromEntries(items.map((item) => [key(item), value(item)]))
+  const read = () => ({
+    edit: {
+      title: title.value,
+      summary: summary.value,
+      functions: byId(functions, ({ fn }) => fn.name, ({ does }) => ({ does: does.value })),
+      rules: byId(rules, ({ rule }) => rule.id, ({ text, expect, gone }) => ({ text: text.value, expect: expect.value, removed: gone.input.checked })),
+      pageElements: byId(elements, ({ element }) => element.id, ({ purpose, gone }) => ({ purpose: purpose.value, removed: gone.input.checked }))
+    }
+  })
+
+  open(
+    h('h2', {}, `Edit the blueprint: ${blueprint.title}`),
+    h('p', {}, 'It comes back to you for approval either way. Nothing is built yet.'),
+    h('form', { className: 'result', onsubmit: submit(wishProblem, () => ({ answers: { [scroll.fields[0].id]: wish.value } })) },
+      h('label', {}, `Tell ${analyst} what to change`, wish), wishProblem,
+      h('div', { className: 'row' }, h('button', { type: 'submit', className: 'main' }, `Ask ${analyst}`))),
+    h('form', { className: 'result', onsubmit: submit(problem, read) },
+      h('b', {}, 'Or change it yourself'),
+      h('label', {}, 'Title', title),
+      h('label', {}, 'Summary', summary),
+      h('h3', {}, 'What the code does'),
+      functions.map(({ fn, does }) => h('label', {}, fn.name, does)),
+      h('h3', {}, 'Rules the guard will test'),
+      rules.map(({ rule, text, expect, gone }) => h('div', { className: 'part' },
+        h('label', {}, 'Rule', text),
+        h('label', {}, `${rule.fn}(${rule.args.map((arg) => JSON.stringify(arg)).join(', ')}) must give`, expect),
+        gone.element)),
+      h('h3', {}, 'What the page shows'),
+      elements.map(({ element, purpose, gone }) => h('div', { className: 'part' }, h('label', {}, element.id, purpose), gone.element)),
+      problem,
+      h('div', { className: 'row' }, h('button', { type: 'submit', className: 'main' }, 'Save my changes'))),
+    h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => openScroll(scroll.id) }, 'Back'))
+  )
+}
+
+// Every scroll goes through here, also the windows agents write themselves. The agent only sends
+// a list of questions. This draws them, as plain text and normal inputs
+function openScroll(id) {
+  const scroll = state.scrolls.get(id)
+  if (!scroll) return
+  const project = state.projects.get(scroll.projectId)
+  const problem = h('p', { className: 'error' })
+  const editing = scroll.kind === 'approve-blueprint'
+  // The blueprint has its own edit window, and a recording cannot react to anything new
+  const views = replaying || editing ? [] : (scroll.fields ?? []).map(drawField)
+  const answer = (choice) => async () => {
+    const answers = Object.fromEntries(views.map(({ id: field, read }) => [field, read()]).filter(([, value]) => value))
+    if (choice === 'send' && !Object.keys(answers).length) return void (problem.textContent = 'Answer at least one, or let the agent decide.')
+    try {
+      await send('scroll', { id, choice, answers })
+      dialog.close()
+    } catch (error) { problem.textContent = error.message }
+  }
+  open(
+    scroll.kind === 'agent-window' && h('p', { className: 'from' }, `${state.agents.get(scroll.agentId).name} is asking about ${project.blueprint ? project.title : 'your project'}`),
+    h('h2', {}, scroll.title),
+    h('p', {}, scroll.question),
+    scroll.objections?.length > 0 && h('div', { className: 'result through' }, h('b', {}, 'The builder disagrees with your edit'), h('ul', {}, scroll.objections.map((objection) => h('li', {}, objection))), h('p', {}, 'You decide. Approve it anyway, or edit it again.')),
+    editing && blueprintDetails(project.blueprint, scroll.changed),
+    scroll.kind === 'final-look' && appFrame(project.id, 'draft.html'),
+    views.map(({ element }) => element),
+    problem,
+    h('div', { className: 'row' }, scroll.choices.filter((choice) => !(replaying && ['redo', 'edit'].includes(choice.value))).map((choice, i) =>
+      h('button', { type: 'button', className: i === 0 ? 'main' : '', onclick: choice.value === 'edit' ? () => openBlueprintEdit(scroll) : answer(choice.value) }, choice.label)))
+  )
+}
+
+// One question as real inputs, plus a way to read the answer back as text
+function drawField({ id, label, help, type, options }) {
+  const hint = help && h('small', {}, help)
+  if (type === 'text' || type === 'number') {
+    const input = type === 'text' ? h('textarea', { rows: 2, maxLength: 500 }) : h('input', { type: 'number', step: 'any' })
+    return { id, element: h('label', { className: 'field' }, label, hint, input), read: () => input.value.trim() }
+  }
+  const picks = (type === 'yesno' ? ['Yes', 'No'] : options).map((option) => {
+    const input = h('input', { type: type === 'many' ? 'checkbox' : 'radio', name: id, value: option })
+    const color = option.match(/#[0-9a-f]{6}\b/i)?.[0]
+    const swatch = color && h('span', { className: 'swatch' })
+    if (swatch) swatch.style.background = color
+    return { input, element: h('label', {}, input, swatch, option) }
+  })
+  const own = type !== 'yesno' && h('input', { maxLength: 200, placeholder: 'Something else' })
+  if (own) own.setAttribute('aria-label', `Something else: ${label}`)
+  // Typing your own answer replaces the picked one, unless several are allowed
+  if (own && type === 'choice') own.oninput = () => own.value && picks.forEach(({ input }) => (input.checked = false))
+  return {
+    id,
+    element: h('fieldset', { className: 'field' }, h('legend', {}, label), hint, h('div', { className: 'picks' }, picks.map(({ element }) => element)), own),
+    read: () => [...picks.filter(({ input }) => input.checked).map(({ input }) => input.value), own ? own.value.trim() : ''].filter(Boolean).join(', ')
+  }
+}
+
+function openProject(id) {
+  const project = state.projects.get(id)
+  const partNames = { foundation: 'Foundation (the plan)', walls: 'Walls (the code)', interior: 'Interior (the page)' }
+  const checks = [...(state.checks.get(`${id}/walls`) ?? []), ...(state.checks.get(`${id}/interior`) ?? [])]
+  open(
+    h('h2', {}, project.title),
+    h('p', {}, `You asked for: ${project.request}`),
+    project.status === 'done' && appFrame(id),
+    project.status === 'done' && !replaying && changeForm(project),
+    h('h3', {}, 'Who built it'),
+    h('ul', {}, Object.entries(project.parts).map(([part, { agentId, state: partState }]) =>
+      h('li', {}, `${partNames[part]}: ${agentId ? state.agents.get(agentId).name : 'nobody yet'}, ${partState}`))),
+    checks.length > 0 && [h('h3', {}, 'What the guard checked'), h('ul', {}, checks.map((check) => h('li', {}, `${check.passed ? 'Passed' : 'Failed'}: ${check.text}`)))],
+    h('div', { className: 'row' }, closeButton(), project.status === 'done' && h('button', { type: 'button', className: 'danger', onclick: () => confirmDemolish(project) }, 'Tear it down'))
+  )
+}
+
+// Asks for a change to a finished building. The agents find who does it
+function changeForm(project) {
+  const problem = h('p', { className: 'error' })
+  const wish = h('textarea', { rows: 2, maxLength: 400, required: true, placeholder: 'For example: redesign it' })
+  return h('form', {
+    onsubmit: async (event) => {
+      event.preventDefault()
+      try {
+        await send('change', { projectId: project.id, wish: wish.value })
+        dialog.close()
+      } catch (error) { problem.textContent = error.message }
+    }
+  }, h('label', {}, 'Ask for a change to how it looks', wish), problem, h('div', { className: 'row' }, h('button', { type: 'submit', className: 'main' }, 'Ask the agents')))
+}
+
+function confirmDemolish(project) {
+  open(
+    h('h2', {}, `Tear down ${project.title}?`),
+    h('p', {}, 'The demolisher deletes the project and its files. This cannot be undone. The history keeps a line saying it was here, and the agents keep their stars.'),
+    h('div', { className: 'row' },
+      h('button', { type: 'button', className: 'danger', onclick: () => { press('demolish', { projectId: project.id })(); dialog.close() } }, 'Delete the project'),
+      closeButton('Keep it'))
+  )
+}
+
+const attackList = [
+  ['impersonation', 'Impersonation', 'A bad agent hands in work under the best builder’s name.'],
+  ['fake-reviews', 'Fake reviews', 'A bad agent makes five accounts that praise it.'],
+  ['bad-work', 'Bad work', 'A bad agent returns broken code and says it is done.']
+]
+
+function openAttacks() {
+  open(
+    h('h2', {}, 'Run an attack'),
+    h('p', {}, 'The bad agents are scripted. The guard that faces them is the real one.'),
+    attackList.map(([name, title, text]) => h('div', { className: 'result' },
+      h('b', {}, title), h('p', {}, text),
+      h('div', { className: 'row' }, h('button', { type: 'button', className: 'main', onclick: () => { press('attack', { name })(); dialog.close() } }, `Run ${title.toLowerCase()}`)))),
+    attackReports.length > 0 && [h('h3', {}, 'Reports'), attackReports.map(reportCard)],
+    h('div', { className: 'row' }, closeButton())
+  )
+}
+
+const attackReports = []
+function reportCard(report) {
+  return h('div', { className: `result ${report.blocked ? 'blocked' : 'through'}` },
+    h('b', {}, `${report.attack}: ${report.blocked ? 'blocked' : 'got through'}`),
+    h('p', {}, `${report.badAgent} tried: ${report.tried}.`),
+    h('p', {}, `${report.response}.`),
+    h('p', {}, `Its stars went from ${report.starsBefore} to ${report.starsAfter}.`))
+}
+
+// ---------- Page ----------
+
+function drawTeam() {
+  const team = [...state.agents.values()].filter((agent) => !agent.bad && !['exiled', 'dungeon'].includes(agent.status))
+  $('#team').replaceChildren(...team.map((agent) => h('button', { type: 'button', onclick: () => openManager(agent.id), title: agent.style },
+    `Edit ${agent.name}`)))
+}
+
+function drawPage() {
+  drawAgents()
+  drawTeam()
+  showScrolls()
+  const everyone = [...state.agents.values()].filter((agent) => !agent.bad)
+  const allStopped = everyone.every((agent) => !['free', 'working'].includes(agent.status))
+  $('#stop-all').textContent = allStopped ? 'Let everyone carry on' : 'Stop everyone'
+  $('#stop-all').className = allStopped ? 'main' : 'danger'
+  $('#stop-all').onclick = press(allStopped ? 'resume-all' : 'stop-all')
+  const running = [...state.projects.values()].some((project) => ['planning', 'building'].includes(project.status))
+  $('#ask .main').disabled = running
+  $('#ask .main').textContent = running ? 'Building' : 'Start'
+}
+
+function receive(event, instant) {
+  applyEvent(event)
+  addToLog(event)
+  showEvent(event, instant)
+  if (event.type === 'attack.ended') attackReports.unshift(event.report)
+}
+
+$('#view').onclick = () => {
+  wide = !wide
+  $('#view').textContent = wide ? 'Back to the work' : 'See whole kingdom'
+  if (wide) return wholeKingdom()
+  focus([...state.projects.values()].filter((project) => !['cancelled', 'demolished'].includes(project.status)).at(-1)?.id)
+}
+$('#manage').onclick = () => openManager([...state.agents.values()].find((agent) => !agent.bad && agent.status !== 'exiled')?.id)
+$('#attacks').onclick = openAttacks
+$('#ask').onsubmit = (event) => {
+  event.preventDefault()
+  press('project', { request: $('#request').value })()
+}
+// These two are plain code, not AI agents, so they have no stars and cannot be hired
+const posts = {
+  guard: ['The guard', 'It checks every signature and tests all work. It is the only one that gives or takes stars. It is code and not an AI, so nobody can talk it into anything.'],
+  demolisher: ['The demolisher', 'It deletes a finished project when you tell it to. Open a building and choose “Tear it down”.']
+}
+
+onPicked({
+  agent: (id) => {
+    if (posts[id]) return open(h('h2', {}, posts[id][0]), h('p', {}, posts[id][1]), h('div', { className: 'row' }, closeButton()))
+    openCards.add(id)
+    drawAgents()
+    document.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+  },
+  project: openProject,
+  scroll: openScroll
+})
+
+const source = new EventSource('/api/events')
+let greeted = false
+// Which AI the agents use, and how many tokens it has used so far
+source.addEventListener('connection', (message) => {
+  const connection = JSON.parse(message.data)
+  const watching = connection.provider === 'recording'
+  $('#mode').textContent = summary(connection)
+  updateMenu(connection)
+  if (watching === replaying) return
+  replaying = watching
+  $('#request').value = watching ? demoRequest : ''
+  $('#request').readOnly = watching
+  drawPage()
+})
+setUpMenu(send)
+$('#mode').addEventListener('click', openMenu)
+
+source.addEventListener('hello', (message) => {
+  // A second hello means the server came back, so start clean
+  if (greeted) return location.reload()
+  greeted = true
+  const hello = JSON.parse(message.data)
+  demoRequest = hello.demoRequest
+  for (const event of hello.events) receive(event, true)
+  drawPage()
+})
+source.onmessage = (message) => { receive(JSON.parse(message.data), false); drawPage() }
+source.onerror = () => notice('Lost the server. Trying again')
+source.onopen = () => notice('')

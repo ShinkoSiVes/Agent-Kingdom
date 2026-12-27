@@ -1,0 +1,142 @@
+export type Skill = 'plan' | 'code' | 'front-end' | 'guard'
+export type PartName = 'foundation' | 'walls' | 'interior'
+// What an agent does when something is not clear: ask the person, or decide and say so
+export type WhenUnclear = 'asks' | 'decides'
+export type AgentStatus = 'free' | 'working' | 'stopped' | 'dungeon' | 'exiled'
+
+// The public ID card of an agent
+export interface Agent {
+  id: string
+  name: string
+  owner: string
+  skills: Skill[]
+  allowedTo: string[]
+  publicKey: string
+  stars: number
+  status: AgentStatus
+  bad: boolean
+  // Instructions in plain words. The agent follows them at every step, and they never touch its stars
+  style: string
+  whenUnclear: WhenUnclear
+  // What it is doing right now, and the steps it told us it will take
+  doing: string
+  plan: string[]
+}
+
+// One check the finished code must pass: call fn with args and expect this result
+export interface Rule {
+  id: string
+  text: string
+  fn: string
+  args: unknown[]
+  expect: unknown
+  // Hidden rules are kept by the guard, so the builder cannot code to the answers
+  hidden: boolean
+}
+
+export interface Blueprint {
+  title: string
+  summary: string
+  functions: { name: string; params: string[]; does: string }[]
+  rules: Rule[]
+  pageElements: { id: string; purpose: string }[]
+}
+
+// What an agent says about its own work, before the guard looks
+export interface Claim {
+  ruleId: string
+  passes: boolean
+}
+
+export interface RuleResult {
+  ruleId: string
+  text: string
+  passed: boolean
+  detail: string
+}
+
+export type ProjectStatus = 'planning' | 'building' | 'done' | 'cancelled' | 'demolished'
+
+export interface Project {
+  id: string
+  request: string
+  title: string
+  size: 'hut' | 'hall'
+  status: ProjectStatus
+  blueprint: Blueprint | null
+  parts: Record<PartName, { agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }>
+}
+
+// One question in a window. The agent chooses the type, and the page draws it
+export type FieldType = 'choice' | 'many' | 'yesno' | 'number' | 'text'
+export interface Field {
+  id: string
+  label: string
+  help: string
+  type: FieldType
+  options: string[]
+}
+
+export interface Form {
+  title: string
+  intro: string
+  fields: Field[]
+}
+
+// A window the agents need a person to answer
+export interface Scroll {
+  id: string
+  projectId: string
+  agentId: string
+  kind: 'agent-window' | 'approve-blueprint' | 'fix-failed' | 'final-look'
+  title: string
+  question: string
+  // Parts of the blueprint that differ from what you saw last, and what the builder says about your edit
+  changed?: string[]
+  objections?: string[]
+  choices: { value: string; label: string }[]
+  fields: Field[]
+}
+
+export interface Review {
+  from: string
+  about: string
+  text: string
+  score: number
+}
+
+// Everything that happens is one of these. The log, the stars and the 3D view all read them
+export type KingdomEvent = { at: string; seq: number; why: string } & (
+  | { type: 'agent.joined'; agent: Agent }
+  | { type: 'agent.status'; agentId: string; status: AgentStatus }
+  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear }
+  | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
+  | { type: 'agent.said'; agentId: string; toId: string | null; text: string; projectId: string | null }
+  | { type: 'stars.changed'; agentId: string; delta: number; stars: number }
+  | { type: 'directory.searched'; agentId: string; skill: Skill; found: { id: string; stars: number }[]; pickedId: string | null }
+  | { type: 'message.refused'; claimedId: string; realId: string }
+  | { type: 'review.posted'; review: Review }
+  | { type: 'project.opened'; project: Project }
+  | { type: 'project.planned'; projectId: string; blueprint: Blueprint; size: 'hut' | 'hall' }
+  | { type: 'project.status'; projectId: string; status: ProjectStatus }
+  | { type: 'part.state'; projectId: string; part: PartName; agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }
+  | { type: 'part.checked'; projectId: string; part: PartName; agentId: string; results: RuleResult[]; lied: boolean }
+  | { type: 'scroll.opened'; scroll: Scroll }
+  | { type: 'scroll.answered'; scrollId: string; choice: string; answers: { question: string; answer: string }[] }
+  | { type: 'attack.started'; attack: string; agentId: string }
+  | { type: 'attack.ended'; attack: string; agentId: string; report: AttackReport }
+)
+
+export interface AttackReport {
+  attack: string
+  badAgent: string
+  tried: string
+  response: string
+  starsBefore: number
+  starsAfter: number
+  blocked: boolean
+}
+
+// Omit that keeps each event type separate
+type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+export type NewEvent = Without<KingdomEvent, 'at' | 'seq'>

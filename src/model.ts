@@ -1,0 +1,120 @@
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { settings } from './settings.ts'
+
+// One question to an AI model. `step` names the question, so a recorded run can be replayed
+export interface Ask {
+  step: string
+  system: string
+  prompt: string
+  signal: AbortSignal
+}
+
+export interface Model {
+  readonly label: string
+  ask(question: Ask): Promise<string>
+}
+
+// Tokens one answer used. Whoever pays gets to see them
+export interface Used {
+  input: number
+  output: number
+}
+export type OnUsed = (used: Used) => void
+
+// Thinking costs tokens. Only the plan needs careful work, because the guard's rules come from it
+export const effortFor = (step: string): 'low' | 'medium' => (/blueprint$|^answer-objections$/.test(step) && step !== 'review-blueprint' ? 'medium' : 'low')
+
+// Runs the agents through the Claude command line, with every tool switched off:
+// the agents can only answer with text
+export class ClaudeModel implements Model {
+  readonly label: string
+  private readonly model: string
+  private readonly onUsed: OnUsed
+
+  constructor(model: string = settings.model, onUsed: OnUsed = () => {}) {
+    this.model = model
+    this.onUsed = onUsed
+    this.label = `live (${model})`
+  }
+
+  ask({ step, system, prompt, signal }: Ask): Promise<string> {
+    const args = ['-p', '--model', this.model, '--effort', effortFor(step), '--safe-mode', '--tools', '', '--strict-mcp-config']
+    args.push('--no-session-persistence', '--output-format', 'json', '--system-prompt', system)
+    return new Promise((resolve, reject) => {
+      const child = spawn('claude', args, {
+        cwd: tmpdir(),
+        windowsHide: true,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(settings.modelTimeLimitMs)])
+      })
+      let out = ''
+      let errors = ''
+      child.stdout.setEncoding('utf8').on('data', (text) => (out += text))
+      child.stderr.setEncoding('utf8').on('data', (text) => (errors += text))
+      child.on('error', reject)
+      child.on('close', (code) => {
+        try {
+          const answer = JSON.parse(out)
+          const { input_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens = 0 } = answer.usage ?? {}
+          this.onUsed({ input: input_tokens + cache_creation_input_tokens + cache_read_input_tokens, output: output_tokens })
+          if (answer.is_error) throw new Error(answer.result)
+          resolve(answer.result)
+        } catch (error) {
+          reject(new Error(`The AI model did not answer (exit ${code}): ${errors || (error as Error).message}`))
+        }
+      })
+      child.stdin.on('error', () => {})
+      child.stdin.end(prompt)
+    })
+  }
+}
+
+type Recording = { request: string; answers: { step: string; text: string }[] }
+
+// Passes questions to a real model and saves the answers, so the run can be shown again later
+export class RecordingModel implements Model {
+  readonly label: string
+  private readonly answers: Recording['answers'] = []
+  private readonly inner: Model
+  private readonly file: string
+  private readonly request: string
+
+  constructor(inner: Model, file: string, request: string) {
+    this.inner = inner
+    this.file = file
+    this.request = request
+    this.label = inner.label
+  }
+
+  async ask(question: Ask): Promise<string> {
+    const text = await this.inner.ask(question)
+    this.answers.push({ step: question.step, text })
+    writeFileSync(this.file, JSON.stringify({ request: this.request, answers: this.answers }, null, 2))
+    return text
+  }
+}
+
+// Plays back the answers of an earlier real run. Everything else, guard included, still runs live
+export class ReplayModel implements Model {
+  readonly label = 'replay of a recorded run'
+  readonly request: string
+  private readonly answers: Recording['answers']
+  private next = 0
+
+  constructor(file: string) {
+    if (!existsSync(file)) throw new Error(`There is no recorded run at ${file}`)
+    const recording = JSON.parse(readFileSync(file, 'utf8')) as Recording
+    this.request = recording.request
+    this.answers = recording.answers
+  }
+
+  async ask({ step, signal }: Ask): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 5000))
+    signal.throwIfAborted()
+    const answer = this.answers[this.next]
+    if (answer?.step !== step) throw new Error(`The recording has no answer for "${step}" here`)
+    this.next++
+    return answer.text
+  }
+}
