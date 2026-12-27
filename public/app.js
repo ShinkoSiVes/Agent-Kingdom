@@ -35,6 +35,51 @@ function notice(text) {
 // For buttons where the only thing that can go wrong is worth one line
 const press = (action, body) => () => send(action, body).then(() => notice(''), (error) => notice(error.message))
 
+// ---------- The check before work starts ----------
+
+const jobWords = { plan: 'Planning', code: 'Coding', 'front-end': 'Front end and pages', backend: 'Backend and saved data', deploy: 'Deployment' }
+let checking = false
+
+// Asks whether the agents can build this. If all is well the work starts at once, otherwise you decide
+async function begin() {
+  const request = $('#request').value
+  if (checking) return
+  checking = true
+  notice('Checking if your agents can build this')
+  drawPage()
+  try {
+    const check = await send('check', { request })
+    notice('')
+    if (!check || check.verdict === 'ready') await send('project', { request })
+    else openCheck(check, request)
+  } catch (error) { notice(error.message) }
+  checking = false
+  drawPage()
+}
+
+function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }, request) {
+  const titles = { hire: 'You need another agent', limit: 'Part of this cannot be built here', vague: 'Say a bit more first' }
+  const start = (wanted) => () => {
+    $('#request').value = wanted
+    dialog.close()
+    press('project', { request: wanted })()
+  }
+  open(
+    h('h2', {}, titles[verdict]),
+    why && h('p', {}, why),
+    notPossible.length > 0 && [h('h3', {}, 'Not possible here'), h('ul', {}, notPossible.map((part) => h('li', {}, part)))],
+    verdict !== 'vague' && [h('h3', {}, 'What it takes'), h('ul', {}, jobs.map(({ job, agentId, why }) =>
+      h('li', {}, h('b', {}, jobWords[job]), `: ${agentId ? state.agents.get(agentId).name : 'nobody is good at this yet'}${why ? `. ${why}` : ''}`)))],
+    tooFew > 0 && h('p', {}, `Every job takes its own agent, so you need ${tooFew} more.`),
+    verdict === 'limit' && smaller && smaller !== request && [h('h3', {}, 'What they can build'), h('p', {}, smaller)],
+    h('div', { className: 'row' },
+      verdict === 'limit' && !tooFew && smaller && smaller !== request && h('button', { type: 'button', className: 'main', onclick: start(smaller) }, 'Build this version'),
+      (missing.length > 0 || tooFew > 0) && h('button', { type: 'button', className: verdict === 'hire' ? 'main' : '', onclick: () => openManager(null, '', jobWords[missing[0]] ?? '') }, 'Add an agent'),
+      !tooFew && h('button', { type: 'button', onclick: start(request) }, 'Start anyway'),
+      closeButton('Change my request'))
+  )
+}
+
 // ---------- Agent cards ----------
 
 const openCards = new Set()
@@ -97,7 +142,7 @@ const examples = [
 ]
 
 // Pass an agent's ID to edit it, or nothing to add a new one
-function openManager(id = null, message = '') {
+function openManager(id = null, message = '', goodAt = '') {
   const agent = state.agents.get(id)
   const team = [...state.agents.values()].filter((other) => !other.bad && other.status !== 'exiled')
   const row = (label, small, selected, face, onclick) => {
@@ -116,11 +161,11 @@ function openManager(id = null, message = '') {
       h('nav', {},
         team.map((other) => row(other.name, `${other.goodAt || 'Any job'} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
         !replaying && row('Add an agent', 'It can do any job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
-      replaying && !agent ? h('p', {}, 'This is a recorded run, so the agents are fixed. Pick one to see how it was set up.') : agentForm(agent, message))
+      replaying && !agent ? h('p', {}, 'This is a recorded run, so the agents are fixed. Pick one to see how it was set up.') : agentForm(agent, message, goodAt))
   )
 }
 
-function agentForm(agent, message) {
+function agentForm(agent, message, goodAt) {
   const locked = replaying
   const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? '', placeholder: 'Write it like you would tell a person' })
   const note = h('p', { className: 'saved', textContent: message })
@@ -149,7 +194,7 @@ function agentForm(agent, message) {
           h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
     h('div', { className: 'look' }, picture, picks),
-    h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? '', placeholder: 'For example: page design. It gets picked for that first' })),
+    h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? goodAt, placeholder: 'For example: page design. It gets picked for that first' })),
     h('label', {}, 'Instructions', instructions),
     !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
       h('button', { type: 'button', onclick: () => { instructions.value = `${instructions.value.trim()} ${example}`.trim(); note.textContent = ''; instructions.focus() } }, example))),
@@ -454,8 +499,8 @@ function drawPage() {
   $('#stop-all').className = allStopped ? 'main' : 'danger'
   $('#stop-all').onclick = press(allStopped ? 'resume-all' : 'stop-all')
   const running = [...state.projects.values()].some((project) => ['planning', 'building'].includes(project.status))
-  $('#ask .main').disabled = running
-  $('#ask .main').textContent = running ? 'Building' : 'Start'
+  $('#ask .main').disabled = running || checking
+  $('#ask .main').textContent = running ? 'Building' : checking ? 'Checking' : 'Start'
 }
 
 function receive(event, instant) {
@@ -475,7 +520,7 @@ $('#manage').onclick = () => openManager([...state.agents.values()].find((agent)
 $('#attacks').onclick = openAttacks
 $('#ask').onsubmit = (event) => {
   event.preventDefault()
-  press('project', { request: $('#request').value })()
+  begin()
 }
 // These two are plain code, not AI agents, so they have no stars and cannot be hired
 const posts = {
