@@ -4,12 +4,13 @@ import { existsSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { isLook } from '../public/looks.js'
 import { attackNames, type AttackName } from './attacks.ts'
+import { AppHost } from './host.ts'
 import { openKingdom } from './kingdom.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
 import { checkRequest } from './scout.ts'
 import { settings } from './settings.ts'
-import type { Look, WhenUnclear } from './types.ts'
+import type { Job, Look, WhenUnclear } from './types.ts'
 
 const root = join(import.meta.dirname, '..')
 const startsInReplay = process.argv.includes('--replay')
@@ -25,6 +26,7 @@ const fileTypes: Record<string, string> = {
   '.json': 'application/json; charset=utf-8'
 }
 const port = Number(process.env.PORT) || settings.port
+const appHost = new AppHost()
 let projectRunning = false
 let checking: AbortController | null = null
 
@@ -81,13 +83,14 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
       checking = null
     }
   },
-  project: ({ request }) => {
+  project: ({ request, needs }) => {
     const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
-    workshop.needAgents(3)
+    const extra: Job[] = !replaying && Array.isArray(needs) && needs.includes('backend') ? ['backend'] : []
+    workshop.needAgents(3 + extra.length)
     const model: Model = replaying ? new ReplayModel(recordingFile) : new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), wanted)
     projectRunning = true
-    workshop.run(wanted, model).finally(() => (projectRunning = false))
+    workshop.run(wanted, model, extra).finally(() => (projectRunning = false))
   },
   change: ({ projectId, wish }) => {
     if (replaying) throw new BadRequest('Changes need live agents, and this is a recorded run')
@@ -147,7 +150,8 @@ const server = createServer(async (req, res) => {
     if (!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host ?? '')) return send(res, 403, { error: 'Open this on localhost' })
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) return await act(req, res, url.pathname.slice(5))
     if (url.pathname === '/api/events') return stream(req, res)
-    if (url.pathname.startsWith('/built/')) return await sendFile(res, join(dataFolder, 'projects'), url.pathname.slice(7), true)
+    if (req.method === 'POST' && url.pathname.startsWith('/built/')) return await callApp(req, res, url.pathname.slice(7))
+    if (url.pathname.startsWith('/built/')) return await sendFile(res, join(dataFolder, 'projects'), url.pathname.slice(7), `http://${req.headers.host}`)
     if (url.pathname.startsWith('/three/')) return await sendFile(res, join(root, 'node_modules', 'three', 'build'), url.pathname.slice(7))
     await sendFile(res, join(root, 'public'), url.pathname === '/' ? 'index.html' : url.pathname)
   } catch (error) {
@@ -161,13 +165,36 @@ async function act(req: IncomingMessage, res: ServerResponse, name: string): Pro
   if (!action) return send(res, 404, { error: 'No such action' })
   // Other websites cannot send JSON here without the browser asking first
   if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: 'Send JSON' })
+  const raw = await readBody(req)
+  if (raw === null) return send(res, 413, { error: 'Too long' })
+  try {
+    send(res, 200, { ok: true, result: (await action(JSON.parse(raw || '{}'))) ?? null })
+  } catch (error) {
+    send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
+  }
+}
+
+async function readBody(req: IncomingMessage): Promise<string | null> {
   let raw = ''
   for await (const chunk of req) {
     raw += chunk
-    if (raw.length > 30_000) return send(res, 413, { error: 'Too long' })
+    if (raw.length > 30_000) return null
   }
+  return raw
+}
+
+// A page made by the agents talks to its own server here: /built/<project>/api/<action>
+async function callApp(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  // Locked-in pages have no address of their own, so the browser says "null". Other websites are refused
+  if (req.headers.origin !== 'null' && req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only the app itself may do this' })
+  res.setHeader('access-control-allow-origin', '*')
+  const [, id = '', action = ''] = path.match(/^([\w-]+)\/api\/(\w+)$/) ?? []
+  const plan = log.state.projects.get(id)?.blueprint?.server
+  if (!plan) return send(res, 404, { error: 'This app has no server' })
+  const raw = await readBody(req)
+  if (raw === null) return send(res, 413, { error: 'Too long' })
   try {
-    send(res, 200, { ok: true, result: (await action(JSON.parse(raw || '{}'))) ?? null })
+    send(res, 200, await appHost.call(join(dataFolder, 'projects', id), plan, action, JSON.parse(raw || '{}')))
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
   }
@@ -187,13 +214,15 @@ function stream(req: IncomingMessage, res: ServerResponse): void {
   })
 }
 
-async function sendFile(res: ServerResponse, folder: string, path: string, builtByAgents = false): Promise<void> {
+async function sendFile(res: ServerResponse, folder: string, path: string, builtAt = ''): Promise<void> {
   const file = normalize(join(folder, decodeURIComponent(path)))
   if (!file.startsWith(folder + sep) || !existsSync(file)) return send(res, 404, { error: 'Not found' })
   const headers: Record<string, string> = { 'content-type': fileTypes[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' }
-  if (builtByAgents) {
-    // Pages made by agents are locked in: own code only, and no calls to anywhere
-    headers['content-security-policy'] = "sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'"
+  if (builtAt) {
+    // Pages made by agents are locked in: own code only, and no calls except to their own server
+    const id = path.split('/')[0] ?? ''
+    const own = log.state.projects.get(id)?.blueprint?.server ? `${builtAt}/built/${id}/api/` : "'none'"
+    headers['content-security-policy'] = `sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline'; connect-src ${own}; form-action 'none'`
     headers['access-control-allow-origin'] = '*'
   }
   res.writeHead(200, headers).end(await readFile(file))

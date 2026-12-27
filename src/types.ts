@@ -1,6 +1,11 @@
 // The guard is not on this list, so no agent can ever be given its job
-export type Job = 'plan' | 'code' | 'front-end'
-export type PartName = 'foundation' | 'walls' | 'interior'
+export type Job = 'plan' | 'code' | 'front-end' | 'backend'
+// Every project has the first three parts. The server is there only when data must be saved
+export type PartName = 'foundation' | 'walls' | 'interior' | 'server'
+export interface Part {
+  agentId: string | null
+  state: 'waiting' | 'working' | 'passed' | 'failed'
+}
 // What an agent does when something is not clear: ask the person, or decide and say so
 export type WhenUnclear = 'asks' | 'decides'
 export type AgentStatus = 'free' | 'working' | 'stopped' | 'dungeon' | 'exiled'
@@ -55,6 +60,16 @@ export interface Blueprint {
   functions: { name: string; params: string[]; does: string }[]
   rules: Rule[]
   pageElements: { id: string; purpose: string }[]
+  server?: ServerPlan
+}
+
+// The server of an app. Every action is a plain function: it gets the saved data and the input, and
+// returns { data, reply }. So the guard can test it with exact answers, just like the other code
+export interface ServerPlan {
+  // What is saved before anyone uses the app
+  start: Record<string, unknown>
+  actions: { name: string; input: string; does: string }[]
+  rules: Rule[]
 }
 
 // What an agent says about its own work, before the guard looks
@@ -70,18 +85,21 @@ export interface RuleResult {
   detail: string
 }
 
+export type Size = 'hut' | 'hall' | 'castle'
 export type ProjectStatus = 'planning' | 'building' | 'done' | 'cancelled' | 'demolished'
 
 export interface Project {
   id: string
   request: string
   title: string
-  size: 'hut' | 'hall'
+  size: Size
+  // Jobs this project needs on top of the usual three
+  needs: Job[]
   status: ProjectStatus
   blueprint: Blueprint | null
   // Who was given which job. The guard only takes work from the agent that has the job
   jobs: Record<string, Job>
-  parts: Record<PartName, { agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }>
+  parts: { foundation: Part; walls: Part; interior: Part; server?: Part }
 }
 
 // One question in a window. The agent chooses the type, and the page draws it
@@ -136,7 +154,7 @@ export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'review.posted'; review: Review }
   | { type: 'request.checked'; request: string; verdict: 'ready' | 'hire' | 'limit' | 'vague' }
   | { type: 'project.opened'; project: Project }
-  | { type: 'project.planned'; projectId: string; blueprint: Blueprint; size: 'hut' | 'hall' }
+  | { type: 'project.planned'; projectId: string; blueprint: Blueprint; size: Size }
   | { type: 'project.status'; projectId: string; status: ProjectStatus }
   | { type: 'part.state'; projectId: string; part: PartName; agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }
   | { type: 'part.checked'; projectId: string; part: PartName; agentId: string; results: RuleResult[]; lied: boolean }

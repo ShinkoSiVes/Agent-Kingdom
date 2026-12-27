@@ -1,32 +1,48 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { Blueprint } from './types.ts'
+import type { Blueprint, Rule, ServerPlan } from './types.ts'
 
 const text = (value: unknown, longest: number) => (typeof value === 'string' ? value.trim().slice(0, longest) : '')
 const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : [])
 
+// Only rules that can be tested get through: a known function, a list of arguments and an expected result
+function readRules(raw: unknown, names: Set<string>, letter: string, seen: Set<string>): Rule[] {
+  return list(raw).slice(0, 20).flatMap((rule, i) => {
+    if (!names.has(String(rule.fn)) || !Array.isArray(rule.args) || !('expect' in rule)) return []
+    const wanted = text(rule.id, 20)
+    const id = wanted && !seen.has(wanted) ? wanted : `${letter}-${i + 1}`
+    seen.add(id)
+    return [{ id, text: text(rule.text, 300), fn: String(rule.fn), args: rule.args, expect: rule.expect, hidden: rule.hidden === true }]
+  })
+}
+
+function readServer(raw: unknown, seen: Set<string>): ServerPlan {
+  const { start, actions, rules } = (raw ?? {}) as Record<string, unknown>
+  const known = list(actions).slice(0, 6).map((action) => ({ name: text(action.name, 40), input: text(action.input, 300), does: text(action.does, 3000) }))
+    .filter(({ name }) => /^[a-z][a-zA-Z0-9]*$/.test(name))
+  // A server rule gives the saved data and the input, and expects both the new data and the reply
+  const good = readRules(rules, new Set(known.map(({ name }) => name)), 'server', seen)
+    .filter(({ args, expect }) => args.length === 2 && expect !== null && typeof expect === 'object' && 'data' in expect && 'reply' in expect)
+  if (!known.length || good.length < 2) throw new Error('The server needs at least one action and 2 rules the guard can test')
+  if (!start || typeof start !== 'object' || Array.isArray(start) || JSON.stringify(start).length > 10_000) throw new Error('The server needs a small set of starting data')
+  return { start: start as Record<string, unknown>, actions: known, rules: good }
+}
+
 // Every blueprint goes through here, whether an AI wrote it or a person edited it
-export function checkBlueprint(raw: unknown): Blueprint {
-  const { title, summary, functions, rules, pageElements } = (raw ?? {}) as Record<string, unknown>
+export function checkBlueprint(raw: unknown, needsServer = false): Blueprint {
+  const { title, summary, functions, rules, pageElements, server } = (raw ?? {}) as Record<string, unknown>
   const fns = list(functions).slice(0, 6).map((fn) => ({
     name: text(fn.name, 60),
     params: Array.isArray(fn.params) ? fn.params.map((param) => text(param, 200)) : [],
     does: text(fn.does, 3000)
   }))
-  const names = new Set(fns.map((fn) => fn.name))
   const seen = new Set<string>()
-  const goodRules = list(rules).slice(0, 20).flatMap((rule, i) => {
-    if (!names.has(String(rule.fn)) || !Array.isArray(rule.args) || !('expect' in rule)) return []
-    const wanted = text(rule.id, 20)
-    const id = wanted && !seen.has(wanted) ? wanted : `rule-${i + 1}`
-    seen.add(id)
-    return [{ id, text: text(rule.text, 300), fn: String(rule.fn), args: rule.args, expect: rule.expect, hidden: rule.hidden === true }]
-  })
+  const goodRules = readRules(rules, new Set(fns.map((fn) => fn.name)), 'rule', seen)
   const elements = list(pageElements).slice(0, 20).map((item) => ({ id: text(item.id, 60), purpose: text(item.purpose, 300) })).filter((item) => item.id)
 
   if (!text(title, 80)) throw new Error('The blueprint needs a title')
   if (goodRules.length < 3) throw new Error('The blueprint needs at least 3 rules the guard can test')
   if (!elements.length) throw new Error('The page needs at least one element')
-  return { title: text(title, 80), summary: text(summary, 600), functions: fns, rules: goodRules, pageElements: elements }
+  return { title: text(title, 80), summary: text(summary, 600), functions: fns, rules: goodRules, pageElements: elements, ...(needsServer && { server: readServer(server, seen) }) }
 }
 
 // Puts a person's changes on top of the current blueprint. Only wording, expected results and
@@ -58,8 +74,10 @@ export function editBlueprint(current: Blueprint, raw: unknown): Blueprint {
     pageElements: current.pageElements.flatMap((element) => {
       const change = own(elements, element.id)
       return change?.removed === true ? [] : [{ ...element, purpose: need(change?.purpose, element.purpose, 'A page element') }]
-    })
-  })
+    }),
+    // The server part cannot be edited by hand, only by asking the analyst
+    server: current.server
+  }, Boolean(current.server))
 }
 
 function readExpected(value: unknown, rule: string): unknown {
@@ -80,7 +98,8 @@ export function changedParts(before: Blueprint, after: Blueprint): string[] {
     if (old.some((item) => !now.some((other) => key(other) === key(item)))) changed.push(`${kind}:removed`)
   }
   compare('function', before.functions, after.functions, (fn) => fn.name)
-  compare('rule', before.rules, after.rules, (rule) => rule.id)
+  compare('action', before.server?.actions ?? [], after.server?.actions ?? [], (action) => action.name)
+  compare('rule', [...before.rules, ...(before.server?.rules ?? [])], [...after.rules, ...(after.server?.rules ?? [])], (rule) => rule.id)
   compare('element', before.pageElements, after.pageElements, (element) => element.id)
   return changed
 }

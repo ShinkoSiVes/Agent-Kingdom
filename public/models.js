@@ -332,8 +332,8 @@ const castlePlan = [
   { size: 'tower', x: -7, z: -4 }, { size: 'tower', x: 7, z: -4 }, { size: 'gatehouse', x: 0, z: 5.5 }
 ]
 
-// One wing for each part of the project, from 2 to 6. Every wing is a Building with its own steps:
-// castle.wings[1].layFoundation(), castle.wings[1].setWalls('working') and so on
+// A project with its own server. It is used just like a Building, and every part of the project
+// raises its own wings: the code is the keep, the page the right wing, the server the left wing and tower
 export class Castle {
   constructor(count, seed) {
     this.size = 'castle'
@@ -351,10 +351,37 @@ export class Castle {
     })
   }
 
+  get trim() {
+    return this.wings[0].trim
+  }
+
+  layFoundation() {
+    for (const wing of this.wings) wing.layFoundation()
+  }
+
+  setWalls(partState, instant) {
+    this.wings[0].setWalls(partState, instant)
+  }
+
+  setServer(partState, instant) {
+    for (const wing of [this.wings[1], this.wings[3]]) wing?.setWalls(partState, instant)
+  }
+
+  setInterior(partState, instant) {
+    this.wings[0].setInterior(partState)
+    this.wings[2]?.setWalls(partState, instant)
+  }
+
   finish() {
     this.plan.visible = false
     this.yard.visible = true
     for (const wing of this.wings) wing.finish()
+  }
+
+  reopen() {
+    this.plan.visible = true
+    this.yard.visible = false
+    for (const wing of this.wings) wing.reopen()
   }
 
   tearDown() {

@@ -14,15 +14,31 @@ type Output = { ok: true; value: unknown } | { ok: false; error: string }
 // files, no other programs and none of our environment variables. It can still use the
 // network, so this is basic protection and not a full sandbox
 export async function runRules(code: string, rules: Rule[]): Promise<RuleResult[]> {
+  const answer = await runCalls(code, rules.map(({ fn, args }) => ({ fn, args })))
+  return rules.map((rule, i) => judge(rule, answer.outputs?.[i], answer.crash))
+}
+
+// Runs one server action of an app someone is using
+export async function runAction(code: string, action: string, data: unknown, input: unknown): Promise<{ data: unknown; reply: unknown }> {
+  const { outputs, crash } = await runCalls(code, [{ fn: action, args: [data, input] }])
+  const output = outputs?.[0]
+  if (!output?.ok) throw new Error(`The app's server failed: ${output?.error ?? crash ?? 'no answer'}`)
+  const value = output.value as { data?: unknown; reply?: unknown } | null
+  if (!value || typeof value !== 'object' || !value.data || typeof value.data !== 'object') throw new Error("The app's server gave an answer without its data")
+  return { data: value.data, reply: value.reply ?? null }
+}
+
+async function runCalls(code: string, calls: { fn: string; args: unknown[] }[]): Promise<{ outputs?: Output[]; crash?: string }> {
   const folder = await mkdtemp(join(tmpdir(), 'kingdom-'))
   try {
     const codeFile = join(folder, 'logic.mjs')
     const runner = join(folder, 'runner.mjs')
     await writeFile(codeFile, code)
     await copyFile(runnerFile, runner)
-    const calls = rules.map(({ fn, args }) => ({ fn, args }))
-    const answer = await runNode(folder, [runner, codeFile, JSON.stringify(calls)])
-    return rules.map((rule, i) => judge(rule, answer.outputs?.[i], answer.crash))
+    // In a file, because saved data can be longer than a command line may be
+    const callsFile = join(folder, 'calls.json')
+    await writeFile(callsFile, JSON.stringify(calls))
+    return await runNode(folder, [runner, codeFile, callsFile])
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
@@ -33,7 +49,7 @@ function runNode(folder: string, args: string[]): Promise<{ outputs?: Output[]; 
     execFile(
       process.execPath,
       ['--permission', `--allow-fs-read=${folder}`, ...args],
-      { cwd: folder, timeout: settings.codeTimeLimitMs, env: {}, windowsHide: true, maxBuffer: 1_000_000 },
+      { cwd: folder, timeout: settings.codeTimeLimitMs, env: {}, windowsHide: true, maxBuffer: 4_000_000 },
       (error, stdout) => {
         try {
           resolve(JSON.parse(stdout))

@@ -1,9 +1,10 @@
 // Runs inside a separate, locked-down process. It never sees the expected answers,
 // so the code being tested cannot print a fake pass
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const [file, callsJson] = process.argv.slice(2)
-const calls = JSON.parse(callsJson)
+const [file, callsFile] = process.argv.slice(2)
+const calls = JSON.parse(readFileSync(callsFile, 'utf8'))
 const write = process.stdout.write.bind(process.stdout)
 console.log = console.error = console.warn = () => {}
 
