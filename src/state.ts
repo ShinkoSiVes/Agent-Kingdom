@@ -32,7 +32,7 @@ export function applyEvent(state: State, event: KingdomEvent): void {
       break
     }
     case 'agent.edited':
-      Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }) })
+      Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }) })
       break
     case 'agent.task': {
       const agent = state.agents.get(event.agentId)!

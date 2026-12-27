@@ -1,5 +1,6 @@
 import { applyEvent, describe, state, jobNames } from './state.js'
-import { outfitOf } from './models.js'
+import { lookOf, lookOptions, outfitOf } from './looks.js'
+import { showPortrait } from './portrait.js'
 import { openMenu, setUpMenu, summary, updateMenu } from './menu.js'
 import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
 
@@ -125,15 +126,16 @@ function agentForm(agent, message) {
   const note = h('p', { className: 'saved', textContent: message })
   note.setAttribute('role', 'status')
   const problem = h('p', { className: 'error' })
+  const { picture, picks, look } = lookPicker(agent, locked)
   const form = h('form', {
     oninput: () => (note.textContent = ''),
     onsubmit: async (event) => {
       event.preventDefault()
-      const values = Object.fromEntries(new FormData(form))
+      const values = { ...Object.fromEntries(new FormData(form)), look: { ...look } }
       try {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
-        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions') && state.agents.get(id).goodAt === values.goodAt.trim())
+        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions') && state.agents.get(id).goodAt === values.goodAt.trim() && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
         openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.`)
       } catch (error) { problem.textContent = error.message }
     }
@@ -146,6 +148,7 @@ function agentForm(agent, message) {
             h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
           h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
+    h('div', { className: 'look' }, picture, picks),
     h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? '', placeholder: 'For example: page design. It gets picked for that first' })),
     h('label', {}, 'Instructions', instructions),
     !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
@@ -160,6 +163,22 @@ function agentForm(agent, message) {
       agent && !locked && h('button', { type: 'button', className: 'danger end', onclick: () => confirmRemove(agent) }, 'Remove'))
   )
   return form
+}
+
+// The agent as it will look in the kingdom, with a list for each part of it
+const lookNames = { outfit: 'Outfit', hat: 'Hair or hat', skin: 'Skin', accessory: 'Extra' }
+function lookPicker(agent, locked) {
+  const look = { ...lookOf(agent ?? { id: String(Math.random()) }) }
+  const picture = h('canvas', {})
+  picture.setAttribute('role', 'img')
+  picture.setAttribute('aria-label', 'How this agent looks')
+  const portrait = showPortrait(picture, look)
+  const lists = Object.entries(lookOptions).map(([part, options]) => {
+    const list = h('select', { disabled: locked, onchange: () => { look[part] = list.value; portrait.setLook(look) } },
+      options.map(({ id, name }) => h('option', { value: id, selected: id === look[part] }, name)))
+    return h('label', {}, lookNames[part], list)
+  })
+  return { picture, picks: h('div', { className: 'pair' }, lists), look }
 }
 
 // Waits for the server's event to reach this page, so the screen shows what was really saved

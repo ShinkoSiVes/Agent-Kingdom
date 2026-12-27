@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { isLook, lookOf } from '../public/looks.js'
 import { attackNames } from '../src/attacks.ts'
 import { openKingdom } from '../src/kingdom.ts'
 import type { Ask, Model } from '../src/model.ts'
@@ -410,4 +411,22 @@ test('agents saved before "good at" existed still load', () => {
   log.add({ type: 'agent.joined', agent: old as never, why: 'test' })
   assert.equal(registry.get('old').goodAt, 'coding')
   assert.equal(registry.get('old').job, null)
+})
+
+test('an agent keeps the look its owner chose, and a changed look is kept too', () => {
+  const { registry, log } = openKingdom(null)
+  const look = { outfit: 'red', hat: 'crown', skin: 'dark', accessory: 'cape' }
+  const { id } = registry.join({ name: 'Nora', owner: 'Test', goodAt: '', look }, 'Test')
+  assert.deepEqual(registry.get(id).look, look)
+  registry.edit(id, 'x', 'decides', '', { ...look, hat: 'cap' })
+  assert.equal(log.state.agents.get(id)?.look?.hat, 'cap')
+  registry.edit(id, 'y', 'asks')
+  assert.equal(registry.get(id).look?.hat, 'cap')
+})
+
+test('only looks from the lists are accepted, and attackers cannot dress as someone else', () => {
+  assert.equal(isLook({ outfit: 'red', hat: 'crown', skin: 'dark', accessory: 'cape' }), true)
+  assert.equal(isLook({ outfit: 'red', hat: 'knight', skin: 'dark', accessory: 'cape' }), false)
+  assert.equal(isLook('red'), false)
+  assert.equal(lookOf({ id: 'a', name: 'Archie', bad: true, look: { outfit: 'blue', hat: 'short', skin: 'peach', accessory: 'scroll' } }).outfit, 'shadow')
 })

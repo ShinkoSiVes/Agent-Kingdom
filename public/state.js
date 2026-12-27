@@ -13,7 +13,7 @@ export function applyEvent(event) {
       if (!['working', 'stopped'].includes(event.status)) Object.assign(agent, { job: null, allowedTo: [] })
       break
     case 'job.given': Object.assign(agent, { job: event.job, allowedTo: event.allowedTo }); break
-    case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }) }); break
+    case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }) }); break
     case 'agent.task': agent.doing = event.doing; agent.plan = event.plan; agent.doingWhy = event.why; break
     case 'stars.changed': agent.stars = event.stars; agent.starsWhy = event.why; break
     case 'review.posted': state.reviews.push(event.review); break
