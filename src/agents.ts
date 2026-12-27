@@ -1,6 +1,7 @@
 import type { Model } from './model.ts'
 import { checkBlueprint } from './blueprint.ts'
 import { readForm } from './forms.ts'
+import { packChecks, type PackWork } from './pack.ts'
 import type { Agent, Blueprint, Claim, Form, Rule, RuleResult } from './types.ts'
 
 // What each agent is told, and how its answer is read. Nothing here gives stars or decides truth
@@ -185,6 +186,32 @@ In "claims", say honestly for each rule whether your code passes it. A wrong cla
   })
 }
 
+// The deploy agent writes how the finished app is run. It never puts anything online itself
+export async function writePackage(
+  model: Model,
+  me: Agent,
+  talk: string,
+  blueprint: Blueprint,
+  earlier: { work: PackWork; failed: RuleResult[] } | null,
+  signal: AbortSignal
+): Promise<Reply<PackWork & { claims: Claim[]; message: string }>> {
+  const { title, summary, server } = blueprint
+  const fix = earlier
+    ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${JSON.stringify({ dockerfile: earlier.work.dockerfile, guide: earlier.work.guide })}`
+    : ''
+  return askJson(model, {
+    step: 'write-package',
+    signal,
+    system: `${shared(me)}
+Your job in this project: deploy agent. The app is finished. You write its Dockerfile and a guide, and the person puts it online.
+Facts: it is a Node.js app without any packages to install. All files are in one folder. "npm start" runs "node server.mjs". PORT sets the port, 3000 if not set.${server ? '\nIt saves everything in one file in the folder DATA_DIR ("./data" if not set). That folder must survive restarts and updates, and only one copy of the app may run at a time.' : ' It saves nothing.'}
+There are no accounts: anyone with the link can ${server ? 'read and change everything, so no private data belongs in it' : 'use it'}.
+The guide is Markdown for someone who never put an app online, under 250 words: run it on your own computer, run it with Docker, put it on a host, what to watch out for. Invent no links, prices or company names.
+In "claims", say honestly for each check whether your work passes it.`,
+    prompt: `The app: ${JSON.stringify({ title, summary })}\nThe guard checks:\n${JSON.stringify(packChecks(blueprint))}${fix}\nAnswer: { "dockerfile": "the whole file", "guide": "the whole guide", "claims": [{ "ruleId": "starts", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
+  })
+}
+
 // Agent 3 says how it will make the page
 export async function planPage(model: Model, me: Agent, talk: string, blueprint: Blueprint, signal: AbortSignal): Promise<Reply<Opinion>> {
   return askJson<Opinion>(model, {
@@ -214,6 +241,7 @@ Your job in this project: front-end agent. Make one complete, good-looking HTML 
 Use <script type="module"> and import the builder's functions from './logic.js'. Never rewrite their logic.
 Every page element in the blueprint must exist with exactly that id. Label every input. It must work at 360px wide.
 Unless the person or your instructions want something else: plain and calm, one accent colour, readable text, no emoji. Never use outside files, fonts, links or network calls.
+The page runs locked in, so localStorage, cookies, alert and new windows do not work.
 Results update as the person types. Show a clear message for bad input.${blueprint.server ? useServer : ''}`,
     prompt: `The blueprint:\n${forPage(blueprint)}\nThe builder's code (logic.js):\n${code}${fix}\nAnswer: { "html": "the whole page", "claims": [{ "ruleId": "the page element id", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
   })

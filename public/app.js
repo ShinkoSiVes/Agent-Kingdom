@@ -58,7 +58,7 @@ async function begin() {
 }
 
 // Jobs on top of the usual three
-const extraJobs = (check) => (check?.jobs ?? []).map(({ job }) => job).filter((job) => job === 'backend')
+const extraJobs = (check) => (check?.jobs ?? []).map(({ job }) => job).filter((job) => ['backend', 'deploy'].includes(job))
 
 function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }, request) {
   const titles = { hire: 'You need another agent', limit: 'Part of this cannot be built here', vague: 'Say a bit more first' }
@@ -184,7 +184,7 @@ function agentForm(agent, message, goodAt) {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
         await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions') && state.agents.get(id).goodAt === values.goodAt.trim() && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
-        openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.`)
+        openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.${goodAt ? ' Close this and press Start again.' : ''}`)
       } catch (error) { problem.textContent = error.message }
     }
   },
@@ -425,12 +425,16 @@ function drawField({ id, label, help, type, options }) {
 
 function openProject(id) {
   const project = state.projects.get(id)
-  const partNames = { foundation: 'Foundation (the plan)', walls: 'Walls (the code)', interior: 'Interior (the page)', server: 'Left wing (the server)' }
-  const checks = ['walls', 'server', 'interior'].flatMap((part) => state.checks.get(`${id}/${part}`) ?? [])
+  const partNames = { foundation: 'Foundation (the plan)', walls: 'Walls (the code)', interior: 'Interior (the page)', server: 'Left wing (the server)', package: 'Gatehouse (the packed app)' }
+  const checks = ['walls', 'server', 'interior', 'package'].flatMap((part) => state.checks.get(`${id}/${part}`) ?? [])
   open(
     h('h2', {}, project.title),
     h('p', {}, `You asked for: ${project.request}`),
     project.status === 'done' && appFrame(id),
+    project.status === 'done' && project.parts.package?.state === 'passed' && h('div', { className: 'result' },
+      h('b', {}, 'Ready to go online'),
+      h('p', {}, 'The guard started the packed app and used it. You put it online yourself, because agents may not post anything. The README inside says how.'),
+      h('div', { className: 'row' }, h('a', { className: 'button', href: `/download/${id}`, download: '' }, 'Download the app'))),
     project.status === 'done' && !replaying && changeForm(project),
     h('h3', {}, 'Who built it'),
     h('ul', {}, Object.entries(project.parts).map(([part, { agentId, state: partState }]) =>

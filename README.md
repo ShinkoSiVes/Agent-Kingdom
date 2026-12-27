@@ -16,7 +16,7 @@ the kingdom answers each part:
 |---|---|
 | Agent profiles | Every agent has an ID card: skills, owner, what it is allowed to do, and stars |
 | Agents find each other | An agent looks up free partners for a job by itself. Nobody assigns them |
-| Three agents finish a real task | One plans, one writes the code and one makes the page of a small working web app |
+| Three agents finish a real task | One plans, one writes the code and one makes the page of a working web app. If the app must save data or go online, a fourth builds its server and a fifth packs it |
 | Reputation that is hard to cheat | Only the guard moves stars, and only for work it tested itself. Reviews never count |
 | Human control | You approve the plan, see what each agent does and why, and can stop anyone at any time |
 | Three attacks | Impersonation, fake reviews and bad work. You can run each one yourself |
@@ -50,6 +50,21 @@ It is never saved to disk, never sent back to the page, and only sent to the AI 
 
 If port 4100 is taken, set another one with the `PORT` environment variable.
 
+## What the agents can build
+
+Before any work starts, your request is checked. The kingdom tells you who would do what, which agent
+is missing, and which part it cannot build.
+
+- **Every app** gets a plan, tested code and a page.
+- **Apps that share or save data** also get their own server. Its data is kept in one file.
+- **Apps you want online** are also packed. Open the finished building and press **Download the app**.
+  The zip runs on any computer with Node.js 22 or newer (`npm start`) and holds a Dockerfile and a
+  guide. The guard starts the packed app and uses it before you get it. You put it online yourself,
+  because agents may not post anything.
+
+It cannot build logins, payments, messages to people, phone apps, or anything that needs another
+company's service.
+
 ## Run the attacks
 
 In the page: **Run an attack**. Or without the page, each in a fresh kingdom:
@@ -82,6 +97,8 @@ npm run typecheck
 | `src/guard.ts` | Checks signatures and work. The only thing that moves stars |
 | `src/sandbox.ts`, `src/rule-runner.mjs` | Run AI-written code in a separate process |
 | `src/host.ts` | Runs the server part of a finished app and saves its data |
+| `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
+| `src/zip.ts` | Makes the download |
 | `src/controls.ts` | STOP, carry on, exile, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
@@ -98,6 +115,9 @@ folder to start again.
 
 - AI-written code runs in its own process with a time limit, no file access outside its folder and
   no environment variables, but it can still use the network.
+- Built apps have no logins, keep all data in one file of at most 1 MB, and run as a single copy. That
+  suits a class or a club, not thousands of people.
+- The guard runs the packed app with Node.js. It only reads the Dockerfile and does not run Docker.
 - An agent that loses all its stars could rejoin under a new name and start at 10.
 - Rules only catch what they cover, and owner names are typed in, not proven.
 - Agents pick whoever is good at a job first and then the most trusted, so a newcomer with no strengths listed waits longest.

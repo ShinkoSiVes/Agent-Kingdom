@@ -328,14 +328,15 @@ export class Building {
 // ---------- The castle, for big projects ----------
 
 const castlePlan = [
-  { size: 'keep', x: 0, z: 0 }, { size: 'wing', x: -6, z: 0.5 }, { size: 'wing', x: 6, z: 0.5 },
-  { size: 'tower', x: -7, z: -4 }, { size: 'tower', x: 7, z: -4 }, { size: 'gatehouse', x: 0, z: 5.5 }
+  { part: 'walls', size: 'keep', x: 0, z: 0 }, { part: 'interior', size: 'wing', x: 6, z: 0.5 },
+  { part: 'server', job: 'backend', size: 'wing', x: -6, z: 0.5 }, { part: 'server', job: 'backend', size: 'tower', x: -7, z: -4 },
+  { part: 'package', job: 'deploy', size: 'gatehouse', x: 0, z: 5.5 }, { part: 'package', job: 'deploy', size: 'tower', x: 7, z: -4 }
 ]
 
-// A project with its own server. It is used just like a Building, and every part of the project
-// raises its own wings: the code is the keep, the page the right wing, the server the left wing and tower
+// A project with extra jobs. It is used just like a Building, and every part raises its own wings:
+// code the keep, page the right wing, server the left wing and tower, package the gatehouse and right tower
 export class Castle {
-  constructor(count, seed) {
+  constructor(needs, seed) {
     this.size = 'castle'
     this.width = 18
     this.depth = 15
@@ -343,8 +344,8 @@ export class Castle {
     this.plan = draw(this.group, [[[0, 0, 0.5], [19, 0.015, 15], '#28539f']])
     this.yard = draw(this.group, [[[0, 0, 0.5], [19, 0.12, 15], '#a9a594'], [[0, 0.12, 5.5], [2.4, 0.03, 5], '#d3c9a8']])
     this.yard.visible = false
-    this.wings = castlePlan.slice(0, Math.max(2, Math.min(6, count))).map(({ size, x, z }) => {
-      const wing = new Building(size, seed)
+    this.wings = castlePlan.filter(({ job }) => !job || needs.includes(job)).map(({ size, x, z, part }) => {
+      const wing = Object.assign(new Building(size, seed), { part })
       wing.group.position.set(x, 0, z)
       this.group.add(wing.group)
       return wing
@@ -359,17 +360,17 @@ export class Castle {
     for (const wing of this.wings) wing.layFoundation()
   }
 
-  setWalls(partState, instant) {
-    this.wings[0].setWalls(partState, instant)
+  raise(part, partState, instant) {
+    for (const wing of this.wings) if (wing.part === part) wing.setWalls(partState, instant)
   }
 
-  setServer(partState, instant) {
-    for (const wing of [this.wings[1], this.wings[3]]) wing?.setWalls(partState, instant)
+  setWalls(partState, instant) {
+    this.raise('walls', partState, instant)
   }
 
   setInterior(partState, instant) {
     this.wings[0].setInterior(partState)
-    this.wings[2]?.setWalls(partState, instant)
+    this.raise('interior', partState, instant)
   }
 
   finish() {
