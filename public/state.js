@@ -1,7 +1,7 @@
 // The browser's own copy of the kingdom, rebuilt from the same events the server writes
 export const state = { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], checks: new Map() }
 
-export const jobNames = { plan: 'Planning', code: 'Coding', 'front-end': 'Making pages', backend: 'Building the server' }
+export const jobNames = { plan: 'Planning', code: 'Coding', 'front-end': 'Making pages', backend: 'Building the server', deploy: 'Packing the app' }
 
 export function applyEvent(event) {
   const agent = state.agents.get(event.agentId)

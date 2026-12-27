@@ -2,6 +2,7 @@ import { isSignedBy, type Envelope } from './identity.ts'
 import { jobs } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import type { Registry } from './registry.ts'
+import { tryApp, type AppFiles } from './pack.ts'
 import { runRules } from './sandbox.ts'
 import { settings } from './settings.ts'
 import type { Blueprint, Claim, Job, PartName, RuleResult } from './types.ts'
@@ -65,6 +66,11 @@ export class Guard {
   async checkServer(projectId: string, agentId: string, blueprint: Blueprint, code: string, claims: Claim[]): Promise<CheckOutcome> {
     const results = await runRules(code, blueprint.server!.rules)
     return this.settle(projectId, 'server', agentId, results, claims)
+  }
+
+  // Starts the packed app and uses it, so nobody has to believe that it runs
+  async checkPackage(projectId: string, agentId: string, blueprint: Blueprint, files: AppFiles, claims: Claim[]): Promise<CheckOutcome> {
+    return this.settle(projectId, 'package', agentId, await tryApp(files, blueprint), claims)
   }
 
   // Checks what code can check about a page. Whether it looks good is for the person to say

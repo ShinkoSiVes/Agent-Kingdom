@@ -200,6 +200,7 @@ function siteOf(projectId, job) {
   const { width, depth } = buildings.get(projectId)
   if (job === 'plan') return { x: plot.x + width / 2 + 2, z: plot.z + depth / 2 + 1.4 }
   if (job === 'code') return { x: plot.x - width / 2 - 1.3, z: plot.z + depth / 2 + 0.6 }
+  if (job === 'deploy') return { x: plot.x + 3.4, z: plot.z + depth / 2 + 1.6 }
   if (job === 'backend') return { x: plot.x - 4, z: plot.z + depth / 2 + 1.6 }
   return { x: plot.x, z: plot.z + depth / 2 + 2 }
 }
@@ -230,7 +231,7 @@ function build(projectId, size, instant) {
   if (size === 'castle') plots.delete(projectId)
   if (!plots.has(projectId)) plots.set(projectId, freePlot(size))
   const plot = plots.get(projectId)
-  const building = size === 'castle' ? new Castle(4, projectId) : new Building(size, projectId)
+  const building = size === 'castle' ? new Castle(state.projects.get(projectId).needs, projectId) : new Building(size, projectId)
   building.group.position.set(plot.x, 0, plot.z)
   scene.add(building.group)
   buildings.set(projectId, building)
@@ -327,9 +328,9 @@ async function show(event, instant) {
       if (event.part === 'foundation') building.layFoundation()
       if (event.part === 'walls') building.setWalls(event.state, instant)
       if (event.part === 'interior') building.setInterior(event.state, instant)
-      if (event.part === 'server') building.setServer?.(event.state, instant)
+      if (['server', 'package'].includes(event.part)) building.raise?.(event.part, event.state, instant)
       if (instant) return
-      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, { foundation: 'plan', walls: 'code', interior: 'front-end', server: 'backend' }[event.part]))
+      if (event.state === 'working') return walk(event.agentId, siteOf(event.projectId, { foundation: 'plan', walls: 'code', interior: 'front-end', server: 'backend', package: 'deploy' }[event.part]))
       return wait(event.part === 'foundation' ? 700 : 1100)
     }
     case 'part.checked':
@@ -460,9 +461,28 @@ export function wholeKingdom() {
 
 export function onPicked(handlers) { onPick = handlers }
 
+// Opens the person or building under the mouse, the same as clicking its name
+const ray = new THREE.Raycaster()
+function pickAt(x, y) {
+  ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera)
+  const targets = [
+    ...[...people].map(([id, { body }]) => ({ object: body, open: () => onPick.agent(id) })),
+    ...[...buildings].map(([id, { group }]) => ({ object: group, open: () => onPick.project(id) }))
+  ]
+  const hits = targets.map(({ object, open }) => ({ open, hit: ray.intersectObject(object)[0] })).filter(({ hit }) => hit)
+  hits.sort((a, b) => a.hit.distance - b.hit.distance)[0]?.open()
+}
+
 const pointers = { down: false }
-canvas.addEventListener('pointerdown', (e) => { pointers.down = true; canvas.setPointerCapture(e.pointerId) })
-canvas.addEventListener('pointerup', () => (pointers.down = false))
+canvas.addEventListener('pointerdown', (e) => {
+  Object.assign(pointers, { down: true, x: e.clientX, y: e.clientY })
+  canvas.setPointerCapture(e.pointerId)
+})
+canvas.addEventListener('pointerup', (e) => {
+  // Barely moved means it was a click, not a drag
+  if (pointers.down && Math.hypot(e.clientX - pointers.x, e.clientY - pointers.y) < 5) pickAt(e.clientX, e.clientY)
+  pointers.down = false
+})
 canvas.addEventListener('pointercancel', () => (pointers.down = false))
 canvas.addEventListener('pointermove', (e) => {
   if (!pointers.down) return

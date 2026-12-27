@@ -6,11 +6,13 @@ import { isLook } from '../public/looks.js'
 import { attackNames, type AttackName } from './attacks.ts'
 import { AppHost } from './host.ts'
 import { openKingdom } from './kingdom.ts'
+import { appFiles } from './pack.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
 import { checkRequest } from './scout.ts'
 import { settings } from './settings.ts'
 import type { Job, Look, WhenUnclear } from './types.ts'
+import { zip } from './zip.ts'
 
 const root = join(import.meta.dirname, '..')
 const startsInReplay = process.argv.includes('--replay')
@@ -86,7 +88,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   project: ({ request, needs }) => {
     const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
-    const extra: Job[] = !replaying && Array.isArray(needs) && needs.includes('backend') ? ['backend'] : []
+    const extra = replaying || !Array.isArray(needs) ? [] : (['backend', 'deploy'] as Job[]).filter((job) => needs.includes(job))
     workshop.needAgents(3 + extra.length)
     const model: Model = replaying ? new ReplayModel(recordingFile) : new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), wanted)
     projectRunning = true
@@ -152,6 +154,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/events') return stream(req, res)
     if (req.method === 'POST' && url.pathname.startsWith('/built/')) return await callApp(req, res, url.pathname.slice(7))
     if (url.pathname.startsWith('/built/')) return await sendFile(res, join(dataFolder, 'projects'), url.pathname.slice(7), `http://${req.headers.host}`)
+    if (url.pathname.startsWith('/download/')) return await download(res, url.pathname.slice(10))
     if (url.pathname.startsWith('/three/')) return await sendFile(res, join(root, 'node_modules', 'three', 'build'), url.pathname.slice(7))
     await sendFile(res, join(root, 'public'), url.pathname === '/' ? 'index.html' : url.pathname)
   } catch (error) {
@@ -198,6 +201,15 @@ async function callApp(req: IncomingMessage, res: ServerResponse, path: string):
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
   }
+}
+
+// A packed app as one zip file. It always holds the page as it is now, also after later changes
+async function download(res: ServerResponse, id: string): Promise<void> {
+  const project = log.state.projects.get(id)
+  if (project?.status !== 'done' || project.parts.package?.state !== 'passed' || !project.blueprint) return send(res, 404, { error: 'There is no packed app here' })
+  const files = await appFiles(join(dataFolder, 'projects', id), project.blueprint)
+  const name = JSON.parse(files['package.json']!).name
+  res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${name}.zip"` }).end(zip(files))
 }
 
 // Sends the whole history first, then every new event as it happens

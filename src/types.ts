@@ -1,7 +1,8 @@
 // The guard is not on this list, so no agent can ever be given its job
-export type Job = 'plan' | 'code' | 'front-end' | 'backend'
-// Every project has the first three parts. The server is there only when data must be saved
-export type PartName = 'foundation' | 'walls' | 'interior' | 'server'
+export type Job = 'plan' | 'code' | 'front-end' | 'backend' | 'deploy'
+// Every project has the first three parts. The server is there only when data must
+// be saved, and the package only when you want to put the app online
+export type PartName = 'foundation' | 'walls' | 'interior' | 'server' | 'package'
 export interface Part {
   agentId: string | null
   state: 'waiting' | 'working' | 'passed' | 'failed'
@@ -99,7 +100,7 @@ export interface Project {
   blueprint: Blueprint | null
   // Who was given which job. The guard only takes work from the agent that has the job
   jobs: Record<string, Job>
-  parts: { foundation: Part; walls: Part; interior: Part; server?: Part }
+  parts: { foundation: Part; walls: Part; interior: Part; server?: Part; package?: Part }
 }
 
 // One question in a window. The agent chooses the type, and the page draws it
