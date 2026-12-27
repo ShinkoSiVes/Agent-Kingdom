@@ -7,6 +7,7 @@ import { attackNames, type AttackName } from './attacks.ts'
 import { openKingdom } from './kingdom.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
+import { checkRequest } from './scout.ts'
 import { settings } from './settings.ts'
 import type { Look, WhenUnclear } from './types.ts'
 
@@ -25,6 +26,7 @@ const fileTypes: Record<string, string> = {
 }
 const port = Number(process.env.PORT) || settings.port
 let projectRunning = false
+let checking: AbortController | null = null
 
 // Watching the recorded run needs no AI account. Otherwise the agents use the account the person connected
 let replaying = startsInReplay
@@ -62,6 +64,23 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     replaying = false
     connection.forget()
   },
+  // Reads the request before any work starts. It only advises: the person decides what happens next
+  check: async ({ request }) => {
+    onlyBetweenProjects()
+    if (replaying) return null
+    if (checking) throw new BadRequest('The last request is still being checked')
+    const wanted = text(request, 'project', 400)
+    const model = connection.open()
+    checking = new AbortController()
+    try {
+      const helpers = [...log.state.agents.values()].filter(({ bad, status }) => !bad && status === 'free')
+      const result = await checkRequest(model, wanted, helpers, AbortSignal.any([checking.signal, AbortSignal.timeout(60_000)]))
+      log.add({ type: 'request.checked', request: wanted, verdict: result.verdict, why: result.why || 'Checked before any work started' })
+      return result
+    } finally {
+      checking = null
+    }
+  },
   project: ({ request }) => {
     const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
@@ -83,7 +102,10 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   scroll: ({ id, choice, answers, edit }) => controls.answer(text(id, 'scroll', 20), text(choice, 'answer', 20), answers, edit),
   stop: ({ agentId }) => controls.stop(text(agentId, 'agent', 20)),
   resume: ({ agentId }) => controls.resume(text(agentId, 'agent', 20)),
-  'stop-all': () => controls.stopAll(),
+  'stop-all': () => {
+    checking?.abort()
+    controls.stopAll()
+  },
   'resume-all': () => controls.resumeAll(),
   demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),

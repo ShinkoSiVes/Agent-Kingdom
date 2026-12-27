@@ -50,6 +50,12 @@ export function describe(event) {
     case 'directory.searched': return { text: `${who} searched the directory`, tone: '' }
     case 'message.refused': return { text: `The guard refused a message from ${nameOf(event.realId)}`, tone: 'trouble' }
     case 'review.posted': return { text: `${nameOf(event.review.from)} reviewed ${nameOf(event.review.about)}: “${event.review.text}”`, tone: '' }
+    case 'request.checked': return {
+      ready: { text: 'Your request can be built', tone: 'good' },
+      hire: { text: 'Your request needs another agent', tone: 'you' },
+      limit: { text: 'Part of your request cannot be built here', tone: 'trouble' },
+      vague: { text: 'Your request needs more detail', tone: 'you' }
+    }[event.verdict]
     case 'project.opened': return { text: 'You gave the kingdom a new project', tone: 'you' }
     case 'project.planned': return { text: `The blueprint for ${event.blueprint.title} is drawn`, tone: '' }
     case 'project.status': return {

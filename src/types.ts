@@ -134,6 +134,7 @@ export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'directory.searched'; agentId: string; skill: Job; found: { id: string; stars: number }[]; pickedId: string | null }
   | { type: 'message.refused'; claimedId: string; realId: string }
   | { type: 'review.posted'; review: Review }
+  | { type: 'request.checked'; request: string; verdict: 'ready' | 'hire' | 'limit' | 'vague' }
   | { type: 'project.opened'; project: Project }
   | { type: 'project.planned'; projectId: string; blueprint: Blueprint; size: 'hut' | 'hall' }
   | { type: 'project.status'; projectId: string; status: ProjectStatus }

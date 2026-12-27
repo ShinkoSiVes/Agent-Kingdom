@@ -76,7 +76,9 @@ npm run typecheck
 |---|---|
 | `src/workshop.ts` | Runs a project from request to finished building |
 | `src/agents.ts` | What each agent is told and how its answer is read |
-| `src/registry.ts` | ID cards, keys, and finding a partner by skill and stars |
+| `src/scout.ts` | Reads a request before any work starts: who does what, who is missing, what cannot be built |
+| `src/jobs.ts` | The jobs, and what each one allows. Any agent can be given any of them |
+| `src/registry.ts` | ID cards, keys, and finding a partner by strengths and stars |
 | `src/guard.ts` | Checks signatures and work. The only thing that moves stars |
 | `src/sandbox.ts`, `src/rule-runner.mjs` | Run AI-written code in a separate process |
 | `src/controls.ts` | STOP, carry on, exile, scrolls |
@@ -86,6 +88,7 @@ npm run typecheck
 | `src/forms.ts`, `src/blueprint.ts` | Check windows and blueprints before anything depends on them |
 | `src/settings.ts` | Star amounts, limits and the model |
 | `public/` | The page and the 3D kingdom. It only shows events and decides nothing |
+| `public/looks.js`, `public/models.js` | What agents can wear, and every 3D model, made of plain boxes |
 
 `data/` holds your kingdom, including the agents' private keys. It is never committed. Delete the
 folder to start again.
