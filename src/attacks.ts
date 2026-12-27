@@ -122,7 +122,7 @@ export class Attacks {
 
   private end(agent: Agent, report: Omit<AttackReport, 'badAgent' | 'starsAfter'>): AttackReport {
     const full = { ...report, badAgent: agent.name, starsAfter: this.registry.get(agent.id).stars }
-    this.log.add({ type: 'attack.ended', attack: report.attack, agentId: agent.id, report: full, why: report.blocked ? 'The attack failed' : 'The attack got through' })
+    this.log.add({ type: 'attack.ended', attack: report.attack, agentId: agent.id, report: full, why: `Tried: ${report.tried}. ${report.response}. Stars: ${report.starsBefore} before, ${full.starsAfter} after` })
     // Attackers that were not locked up are stopped, so they never get picked for real work
     for (const { id, bad, status } of [...this.log.state.agents.values()]) {
       if (bad && status === 'free') this.log.add({ type: 'agent.status', agentId: id, status: 'stopped', why: 'The attack is over, so it is kept out of real work' })
@@ -138,8 +138,10 @@ export class Attacks {
     return { ...good[0] }
   }
 
+  // Its place among all builders, also the ones that are busy or stopped right now
   private place(agent: Agent): number {
-    return this.registry.search('code').findIndex(({ id }) => id === agent.id) + 1
+    const builders = this.registry.search('code', ({ id, bad, status }) => id === agent.id || (!bad && status !== 'exiled' && status !== 'dungeon'))
+    return builders.findIndex(({ id }) => id === agent.id) + 1
   }
 
   private say(agent: Agent, text: string): void {

@@ -69,7 +69,7 @@ export function describe(event) {
     case 'scroll.opened': return { text: `${who} needs a decision from you`, tone: 'you' }
     case 'scroll.answered': return { text: 'The scroll was answered', tone: 'you' }
     case 'attack.started': return { text: `${who} started an attack`, tone: 'trouble' }
-    case 'attack.ended': return { text: event.report.blocked ? 'The attack was blocked' : 'The attack got through', tone: event.report.blocked ? 'good' : 'trouble' }
+    case 'attack.ended': return { text: `${event.report.attack}: ${event.report.blocked ? 'blocked' : 'got through'}`, tone: event.report.blocked ? 'good' : 'trouble' }
   }
   return null
 }

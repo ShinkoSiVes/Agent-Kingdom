@@ -124,7 +124,7 @@ export interface Scroll {
   id: string
   projectId: string
   agentId: string
-  kind: 'agent-window' | 'approve-blueprint' | 'fix-failed' | 'final-look'
+  kind: 'agent-window' | 'approve-blueprint' | 'fix-failed' | 'final-look' | 'need-agent'
   title: string
   question: string
   // Parts of the blueprint that differ from what you saw last, and what the builder says about your edit

@@ -28,9 +28,13 @@ const view = { x: 0, z: 8, height: 26, toX: 0, toZ: 8, toHeight: 26 }
 const people = new Map()
 const buildings = new Map()
 const plots = new Map()
-const queue = []
-let busy = false
-let onPick = { agent() {}, project() {}, scroll() {} }
+// Two lines of events, so an attack plays at once and does not wait for a building in progress
+const lines = { build: [], attack: [] }
+const busy = new Set()
+let onPick = { agent() {}, project() {}, scroll() {}, report() {} }
+
+// The agents are often faster than their walks. The longer the line of events, the faster it plays
+const pace = () => Math.min(5, 1 + Math.max(0, lines.build.length + lines.attack.length - 3) / 4)
 
 // ---------- Tags: names, speech and icons drawn as normal page text so they stay sharp ----------
 
@@ -143,7 +147,7 @@ function movePeople(seconds, time) {
     const dx = goal.x - body.position.x
     const dz = goal.z - body.position.z
     const left = Math.hypot(dx, dz)
-    const step = walkSpeed * seconds * (left > 14 ? 2 : 1)
+    const step = walkSpeed * seconds * pace() * (left > 14 ? 2 : 1)
     body.rotation.y = Math.atan2(dx, dz)
     if (left <= step) {
       body.position.x = goal.x
@@ -257,7 +261,7 @@ function nameBuilding(projectId, title) {
 
 // ---------- Events ----------
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms / pace()))
 
 async function show(event, instant) {
   const agent = event.agentId && state.agents.get(event.agentId)
@@ -351,6 +355,7 @@ async function show(event, instant) {
         if (!instant) await walk(agent.id, places.outside)
         removePerson(agent.id)
       }
+      if (!instant) onPick.report(event.report)
   }
 }
 
@@ -415,16 +420,22 @@ export function showEvent(event, instant = false) {
   if (instant) return void show(event, true)
   // STOP must look as instant as it is
   if (event.type === 'agent.status' && ['stopped', 'working'].includes(event.status) && !state.agents.get(event.agentId).bad) return void setStatus(event.agentId, event.status, false)
-  queue.push(event)
-  if (!busy) work()
+  // You ended the project, so show how it ended and skip the scenes that are left
+  if (event.type === 'project.status' && event.status !== 'building') for (const late of lines.build.splice(0)) show(late, true)
+  const line = partOfAttack(event) ? 'attack' : 'build'
+  lines[line].push(event)
+  if (!busy.has(line)) work(line)
 }
 
-async function work() {
-  busy = true
-  while (queue.length) {
-    try { await show(queue.shift(), false) } catch (error) { console.error(error) }
+const partOfAttack = ({ type, agent, agentId, review, projectId }) =>
+  type.startsWith('attack.') || projectId === 'attack' || Boolean(agent?.bad || review || state.agents.get(agentId)?.bad)
+
+async function work(line) {
+  busy.add(line)
+  while (lines[line].length) {
+    try { await show(lines[line].shift(), false) } catch (error) { console.error(error) }
   }
-  busy = false
+  busy.delete(line)
 }
 
 // ---------- Scroll icon ----------

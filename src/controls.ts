@@ -31,6 +31,8 @@ export class Controls {
   async step<T>(agentId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     while (true) {
       await this.untilNotStopped(agentId)
+      // Checked here because an agent can also be exiled while it is stopped
+      this.notExiled(agentId)
       const controller = new AbortController()
       this.running.set(agentId, controller)
       try {
@@ -41,7 +43,6 @@ export class Controls {
       } finally {
         this.running.delete(agentId)
       }
-      if (this.registry.get(agentId).status === 'exiled') throw new Error(`${this.registry.get(agentId).name} was exiled`)
     }
   }
 
@@ -52,8 +53,10 @@ export class Controls {
     this.running.get(agentId)?.abort()
   }
 
+  // An attacker stays stopped, or it could be hired for real work
   resume(agentId: string): void {
-    if (this.registry.get(agentId).status !== 'stopped') return
+    const { status: before, bad } = this.registry.get(agentId)
+    if (before !== 'stopped' || bad) return
     const waiting = this.waitingForResume.get(agentId) ?? []
     const status = this.registry.get(agentId).doing ? 'working' : 'free'
     this.log.add({ type: 'agent.status', agentId, status, why: 'You let it carry on' })
@@ -87,6 +90,7 @@ export class Controls {
   askPerson(scroll: Omit<Scroll, 'id'>, why: string, readEdit?: ReadEdit): Promise<Answer> {
     const id = randomUUID().slice(0, 8)
     return new Promise((resolve, reject) => {
+      this.notExiled(scroll.agentId)
       this.waitingForAnswer.set(id, { resolve, reject, readEdit })
       this.log.add({ type: 'scroll.opened', scroll: { ...scroll, id }, why })
     })
@@ -106,6 +110,11 @@ export class Controls {
     const said = answers.map(({ question, answer }) => `${question} ${answer}`).join(' / ')
     this.log.add({ type: 'scroll.answered', scrollId, choice, answers, why: edited ? 'You edited the blueprint yourself' : `You chose "${picked.label}"${said ? `. ${said}` : ''}` })
     waiting.resolve({ choice, answers, edited })
+  }
+
+  private notExiled(agentId: string): void {
+    const { name, status } = this.registry.get(agentId)
+    if (status === 'exiled') throw new Error(`${name} was exiled`)
   }
 
   private untilNotStopped(agentId: string): Promise<void> {

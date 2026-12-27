@@ -393,6 +393,7 @@ function openScroll(id) {
     scroll.kind === 'final-look' && appFrame(project.id, 'draft.html'),
     views.map(({ element }) => element),
     problem,
+    replaying && ['approve-blueprint', 'final-look'].includes(scroll.kind) && h('p', { className: 'note' }, `This is a recording. With a connected AI you can also ${editing ? 'edit the blueprint' : 'send the page back with changes'} here.`),
     h('div', { className: 'row' }, scroll.choices.filter((choice) => !(replaying && ['redo', 'edit'].includes(choice.value))).map((choice, i) =>
       h('button', { type: 'button', className: i === 0 ? 'main' : '', onclick: choice.value === 'edit' ? () => openBlueprintEdit(scroll) : answer(choice.value) }, choice.label)))
   )
@@ -551,7 +552,9 @@ onPicked({
     document.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
   },
   project: openProject,
-  scroll: openScroll
+  scroll: openScroll,
+  // The report opens once the attack has played out, unless you are busy in another window
+  report: (report) => dialog.open || open(reportCard(report), h('div', { className: 'row' }, closeButton()))
 })
 
 const source = new EventSource('/api/events')

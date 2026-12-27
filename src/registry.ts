@@ -88,16 +88,17 @@ export class Registry {
 
   // Everyone who is free. First agents that are good at the job, then all-rounders, and last the ones
   // that are better at another job. Stars decide between equals, and reviews are not looked at
-  search(job: Job): Agent[] {
+  search(job: Job, wanted = (agent: Agent) => agent.status === 'free'): Agent[] {
     const fit = ({ skills }: Agent) => (skills.includes(job) ? 2 : skills.length ? 0 : 1)
     return [...this.log.state.agents.values()]
-      .filter((agent) => agent.status === 'free')
+      .filter(wanted)
       .sort((a, b) => fit(b) - fit(a) || b.stars - a.stars)
   }
 
   // Picks someone for a job and says why. Nobody takes two jobs in one project, so the team is left out
   pick(job: Job, team: Agent[]): { agent: Agent | null; found: Agent[]; why: string } {
-    const found = this.search(job).filter((agent) => !team.some(({ id }) => id === agent.id))
+    // The scripted attackers are for the attacks only, even while one is still running
+    const found = this.search(job).filter((agent) => !agent.bad && !team.some(({ id }) => id === agent.id))
     const agent = found[0] ?? null
     const { name } = jobs[job]
     if (!agent) return { agent, found, why: `Needed someone for ${name}, but no other agent is free` }
