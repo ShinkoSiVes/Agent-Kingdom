@@ -5,6 +5,14 @@ export type PartName = 'foundation' | 'walls' | 'interior'
 export type WhenUnclear = 'asks' | 'decides'
 export type AgentStatus = 'free' | 'working' | 'stopped' | 'dungeon' | 'exiled'
 
+// What an agent wears in the kingdom. The choices are in public/looks.js
+export interface Look {
+  outfit: string
+  hat: string
+  skin: string
+  accessory: string
+}
+
 // The public ID card of an agent
 export interface Agent {
   id: string
@@ -24,6 +32,7 @@ export interface Agent {
   // Instructions in plain words. The agent follows them at every step, and they never touch its stars
   style: string
   whenUnclear: WhenUnclear
+  look?: Look
   // What it is doing right now, and the steps it told us it will take
   doing: string
   plan: string[]
@@ -117,7 +126,7 @@ export interface Review {
 export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'agent.joined'; agent: Agent }
   | { type: 'agent.status'; agentId: string; status: AgentStatus }
-  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[] }
+  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look }
   | { type: 'job.given'; projectId: string; agentId: string; job: Job; allowedTo: string[] }
   | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
   | { type: 'agent.said'; agentId: string; toId: string | null; text: string; projectId: string | null }

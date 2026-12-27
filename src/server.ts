@@ -2,12 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
+import { isLook } from '../public/looks.js'
 import { attackNames, type AttackName } from './attacks.ts'
 import { openKingdom } from './kingdom.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
 import { settings } from './settings.ts'
-import type { WhenUnclear } from './types.ts'
+import type { Look, WhenUnclear } from './types.ts'
 
 const root = join(import.meta.dirname, '..')
 const startsInReplay = process.argv.includes('--replay')
@@ -86,13 +87,13 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   'resume-all': () => controls.resumeAll(),
   demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
-  edit: ({ agentId, goodAt, style, whenUnclear }) => {
+  edit: ({ agentId, goodAt, style, whenUnclear, look }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
-    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear), strengths(goodAt))
+    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look))
   },
-  recruit: ({ name, owner, goodAt, style, whenUnclear }) => {
+  recruit: ({ name, owner, goodAt, style, whenUnclear, look }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: text(style || 'No special instructions', 'instructions', 600) }
-    return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear) }, 'You added it').id
+    return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look) }, 'You added it').id
   },
   attack: async ({ name }) => {
     if (!attackNames.includes(name as AttackName)) throw new BadRequest('Unknown attack')
@@ -102,6 +103,13 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
 
 const unclearSetting = (value: unknown): WhenUnclear => (value === 'asks' ? 'asks' : 'decides')
 const strengths = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'things it is good at', 80) : '')
+
+function chosenLook(look: unknown): Look | undefined {
+  if (look === undefined) return undefined
+  if (!isLook(look)) throw new BadRequest('Pick the look from the lists')
+  const { outfit, hat, skin, accessory } = look as Look
+  return { outfit, hat, skin, accessory }
+}
 
 function text(value: unknown, what: string, longest: number): string {
   const clean = typeof value === 'string' ? value.trim() : ''

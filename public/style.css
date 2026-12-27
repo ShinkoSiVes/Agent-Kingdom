@@ -117,6 +117,10 @@ dialog small { display: block; font-weight: 400; color: #6b5433; }
 .manager .face { flex: none; }
 .plus { display: grid; place-items: center; font-weight: 700; background: #fff; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.look { display: grid; grid-template-columns: 126px 1fr; gap: 14px; align-items: center; margin-top: 10px; }
+.look canvas { width: 126px; height: 154px; background: #bfe3f2; border: 3px solid #7a5a2c; }
+.look .pair { gap: 0 10px; }
+.look label { margin-top: 4px; }
 .examples { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .examples small { width: 100%; }
 .examples button { font-size: 12.5px; padding: 3px 8px; text-align: left; }

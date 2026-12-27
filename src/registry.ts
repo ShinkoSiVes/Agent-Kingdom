@@ -4,7 +4,7 @@ import { makeKeys, signMessage, type Envelope } from './identity.ts'
 import { jobs, jobsThatFit } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import { settings } from './settings.ts'
-import type { Agent, Job, WhenUnclear } from './types.ts'
+import type { Agent, Job, Look, WhenUnclear } from './types.ts'
 
 export interface NewAgent {
   name: string
@@ -13,6 +13,7 @@ export interface NewAgent {
   bad?: boolean
   style?: string
   whenUnclear?: WhenUnclear
+  look?: Look
 }
 
 // Keeps the ID cards and finds agents by what they can do
@@ -60,6 +61,7 @@ export class Registry {
       bad: card.bad ?? false,
       style: card.style ?? '',
       whenUnclear: card.whenUnclear ?? 'decides',
+      ...(card.look && { look: card.look }),
       doing: '',
       plan: []
     }
@@ -70,9 +72,9 @@ export class Registry {
   }
 
   // Changes how an agent works, never its stars or permissions. A busy agent follows it from its next step
-  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt): void {
+  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt, look = this.get(agentId).look): void {
     if (this.get(agentId).status === 'exiled') throw new Error('An exiled agent cannot be edited')
-    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), why: 'You changed how it works' })
+    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), ...(look && { look }), why: 'You changed how it works' })
   }
 
   // Signs with the agent's own key. `from` can be faked, the key cannot

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { box, Building, makeLand, makePerson, places } from './models.js'
+import { box, Building, makeLand, makePerson, makeProp, places } from './models.js'
 import { state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
@@ -91,6 +91,30 @@ function removePerson(id) {
   scene.remove(person.body)
   person.arrive?.()
   people.delete(id)
+}
+
+// New clothes for someone who is already here. The body itself stays, because the name tag follows it
+function dress(id) {
+  const person = people.get(id)
+  if (!person) return
+  const agent = state.agents.get(id)
+  const { body, legs } = makePerson(agent)
+  for (const part of [...person.body.children]) {
+    person.body.remove(part)
+    part.dispose?.()
+  }
+  person.body.add(...body.children)
+  Object.assign(person, { legs, prop: null })
+  hold(id, agent.job)
+}
+
+// The tool of the job someone has, or nothing
+function hold(id, job) {
+  const person = people.get(id)
+  if (!person) return
+  if (person.prop) person.body.remove(person.prop)
+  person.prop = job ? makeProp(job) : null
+  if (person.prop) person.body.add(person.prop)
 }
 
 function walk(id, spot, instant = calm) {
@@ -197,7 +221,7 @@ function build(projectId, size, instant) {
   if (old) scene.remove(old.group)
   if (!plots.has(projectId)) plots.set(projectId, freePlot())
   const plot = plots.get(projectId)
-  const building = new Building(size, plot.number)
+  const building = new Building(size, projectId)
   building.group.position.set(plot.x, 0, plot.z)
   scene.add(building.group)
   buildings.set(projectId, building)
@@ -241,6 +265,8 @@ async function show(event, instant) {
       return
     }
     case 'agent.status': return setStatus(event.agentId, event.status, instant)
+    case 'agent.edited': return event.look && dress(event.agentId)
+    case 'job.given': return hold(event.agentId, event.job)
     case 'agent.said': {
       if (instant) return
       const listener = people.get(event.toId)
@@ -281,7 +307,7 @@ async function show(event, instant) {
       }
       if (event.status === 'done') buildings.get(event.projectId)?.finish()
       // A finished building goes back to build mode when you ask for a change
-      if (event.status === 'building' && buildings.get(event.projectId)?.flag.visible) {
+      if (event.status === 'building' && buildings.get(event.projectId)?.trim.visible) {
         buildings.get(event.projectId).reopen()
         if (!instant) focus(event.projectId)
       }
@@ -363,6 +389,7 @@ async function setStatus(id, status, instant) {
   const person = people.get(id)
   if (!person) return
   person.pause?.()
+  if (status !== 'working' && status !== 'stopped') hold(id, null)
   if (status === 'stopped' && !agent.bad) person.pause = pin(el('div', 'name', 'Stopped'), person.body.position, 3)
   if (status === 'dungeon') return walk(id, cellOf(id), instant || calm)
   if (status === 'free' && !agent.bad) { walk(id, homeOf(agent), instant || calm); return }

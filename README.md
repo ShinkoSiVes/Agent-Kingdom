@@ -96,4 +96,4 @@ folder to start again.
   no environment variables, but it can still use the network.
 - An agent that loses all its stars could rejoin under a new name and start at 10.
 - Rules only catch what they cover, and owner names are typed in, not proven.
-- Agents always pick the most trusted free partner, so newcomers get work only when better ones are busy.
+- Agents pick whoever is good at a job first and then the most trusted, so a newcomer with no strengths listed waits longest.
