@@ -430,3 +430,47 @@ test('only looks from the lists are accepted, and attackers cannot dress as some
   assert.equal(isLook('red'), false)
   assert.equal(lookOf({ id: 'a', name: 'Archie', bad: true, look: { outfit: 'blue', hat: 'short', skin: 'peach', accessory: 'scroll' } }).outfit, 'shadow')
 })
+
+test('letting everyone carry on never frees an attacker', async () => {
+  const { attacks, controls, registry, log } = testKingdom()
+  await attacks.run('fake-reviews')
+  controls.stopAll()
+  controls.resumeAll()
+  assert.ok([...log.state.agents.values()].every(({ bad, status }) => status === (bad ? 'stopped' : 'free')))
+  assert.equal(registry.pick('code', []).found.length, 3)
+})
+
+test('a builder list place counts busy builders too, so an attacker never looks like number 1', async () => {
+  const { attacks, log, agent } = testKingdom()
+  log.add({ type: 'agent.status', agentId: agent('Brick').id, status: 'working', why: 'test' })
+  assert.match((await attacks.run('fake-reviews')).response, /still number 2 /)
+})
+
+test('an agent exiled while it is stopped does nothing more', async () => {
+  const { workshop, controls, agent, log } = testKingdom()
+  const { id } = agent('Archie')
+  let stopped = false
+  log.listen((event) => {
+    if (stopped || event.type !== 'agent.task' || event.agentId !== id) return
+    stopped = true
+    setTimeout(() => controls.stop(id), 5)
+  })
+  const model = new ScriptedModel(answers())
+  const running = workshop.run('an adder', model)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  controls.exile(id)
+  assert.equal((await running).status, 'cancelled')
+  assert.deepEqual(model.steps, [])
+  assert.equal(agent('Archie').stars, 10)
+})
+
+test('a needed agent that you stopped is asked for, and the project goes on', async () => {
+  const { workshop, controls, agent, log } = testKingdom()
+  const asked: Scroll[] = []
+  log.listen((event) => {
+    if (event.type === 'project.planned') controls.stop(agent('Pixel').id)
+    if (event.type === 'scroll.opened' && event.scroll.kind === 'need-agent') asked.push(event.scroll)
+  })
+  assert.equal((await workshop.run('an adder', new ScriptedModel(answers()))).status, 'done')
+  assert.deepEqual(asked.map(({ choices }) => choices[0]!.label), ['Let Pixel carry on'])
+})

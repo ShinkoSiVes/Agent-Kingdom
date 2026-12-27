@@ -171,10 +171,17 @@ async function act(req: IncomingMessage, res: ServerResponse, name: string): Pro
   const raw = await readBody(req)
   if (raw === null) return send(res, 413, { error: 'Too long' })
   try {
-    send(res, 200, { ok: true, result: (await action(JSON.parse(raw || '{}'))) ?? null })
+    send(res, 200, { ok: true, result: (await action(readObject(raw))) ?? null })
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
   }
+}
+
+function readObject(raw: string): Record<string, unknown> {
+  let value: unknown
+  try { value = JSON.parse(raw || '{}') } catch { throw new BadRequest('That is not JSON') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequest('Send a JSON object')
+  return value as Record<string, unknown>
 }
 
 async function readBody(req: IncomingMessage): Promise<string | null> {
@@ -197,7 +204,7 @@ async function callApp(req: IncomingMessage, res: ServerResponse, path: string):
   const raw = await readBody(req)
   if (raw === null) return send(res, 413, { error: 'Too long' })
   try {
-    send(res, 200, await appHost.call(join(dataFolder, 'projects', id), plan, action, JSON.parse(raw || '{}')))
+    send(res, 200, await appHost.call(join(dataFolder, 'projects', id), plan, action, readObject(raw)))
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : 'That did not work' })
   }
@@ -227,7 +234,9 @@ function stream(req: IncomingMessage, res: ServerResponse): void {
 }
 
 async function sendFile(res: ServerResponse, folder: string, path: string, builtAt = ''): Promise<void> {
-  const file = normalize(join(folder, decodeURIComponent(path)))
+  let name = ''
+  try { name = decodeURIComponent(path) } catch { return send(res, 404, { error: 'Not found' }) }
+  const file = normalize(join(folder, name))
   if (!file.startsWith(folder + sep) || !existsSync(file)) return send(res, 404, { error: 'Not found' })
   const headers: Record<string, string> = { 'content-type': fileTypes[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' }
   if (builtAt) {

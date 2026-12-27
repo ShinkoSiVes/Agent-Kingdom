@@ -169,7 +169,7 @@ export class Workshop {
   // The builder reads the blueprint and may disagree. The analyst answers, unless it is the person's own edit
   private async checkWithBuilder(projectId: string, analyst: Agent, team: Agent[], model: Model, draft: ai.Draft, analystAnswers: boolean): Promise<{ blueprint: Blueprint; objections: string[] }> {
     const { plan } = this.registry.get(analyst.id)
-    const builder = this.findAndHire(projectId, analyst, 'code', team)
+    const builder = await this.findAndHire(projectId, analyst, 'code', team)
     this.say(analyst.id, builder.id, projectId, draft.message, 'Handing over the blueprint for a check')
     this.task(builder.id, 'Checking the blueprint', ['Read the blueprint', 'Object if something is wrong'], 'A bad plan is cheaper to fix before building')
     const opinion = await this.ask(projectId, builder, (me, talk, signal) => ai.reviewBlueprint(model, me, talk, draft.blueprint, signal))
@@ -238,7 +238,7 @@ export class Workshop {
     write: (me: Agent, talk: string, earlier: { work: T; failed: RuleResult[] } | null, signal: AbortSignal) => Promise<ai.Reply<T>>
     check: (agentId: string, work: T) => Promise<CheckOutcome>
   }): Promise<T> {
-    let builder = this.findAndHire(projectId, analyst, job, team)
+    let builder = await this.findAndHire(projectId, analyst, job, team)
     if (order) this.say(analyst.id, builder.id, projectId, order, 'The parts before it are done')
     let earlier: { work: T; failed: RuleResult[] } | null = null
     let fixes = 0
@@ -262,7 +262,7 @@ export class Workshop {
       earlier = { work, failed }
       this.say(analyst.id, current.id, projectId, `This breaks my rule: ${failed[0]!.text}. ${failed[0]!.detail}`, `${failed.length} rules failed`)
       if (outcome.lied) {
-        builder = this.findAndHire(projectId, analyst, job, team)
+        builder = await this.findAndHire(projectId, analyst, job, team)
         earlier = null
       }
       if (++fixes > settings.maxFixes) {
@@ -274,7 +274,7 @@ export class Workshop {
 
   // Front-end agent makes the page, guard checks it, the person has the final look
   private async fitInterior(projectId: string, analyst: Agent, blueprint: Blueprint, code: string, team: Agent[], model: Model, change: { html: string; wish: string } | null = null): Promise<void> {
-    const designer = this.findAndHire(projectId, analyst, 'front-end', team)
+    const designer = await this.findAndHire(projectId, analyst, 'front-end', team)
     let plan: string[] = []
     let earlier: { html: string; problem: string } | null = null
     if (change) {
@@ -412,14 +412,40 @@ export class Workshop {
   }
 
   // Whoever already has the job keeps it. Otherwise the analyst looks for someone
-  private findAndHire(projectId: string, searcher: Agent, job: Job, team: Agent[]): Agent {
+  private async findAndHire(projectId: string, searcher: Agent, job: Job, team: Agent[]): Promise<Agent> {
     const given = this.log.state.projects.get(projectId)!.jobs
     const already = team.find((agent) => given[agent.id] === job && this.canWork(agent.id))
     if (already) return already
-    const found = this.registry.findPartner(searcher.id, job, team)
-    if (!found) throw new Cancelled(`No other agent is free for ${jobs[job].name}`)
+    let found = this.registry.findPartner(searcher.id, job, team)
+    while (!found) {
+      await this.askForAgent(projectId, searcher, job, team)
+      found = this.registry.findPartner(searcher.id, job, team)
+    }
     this.hire(projectId, found, job, team, `${searcher.name} picked it for this project`)
     return found
+  }
+
+  // Nobody is free, so the project waits for you instead of throwing away what is done
+  private async askForAgent(projectId: string, searcher: Agent, job: Job, team: Agent[]): Promise<void> {
+    const [stopped] = this.registry.search(job, ({ id, bad, status }) => status === 'stopped' && !bad && !team.some((agent) => agent.id === id))
+    const { choice } = await this.controls.askPerson(
+      {
+        projectId,
+        agentId: searcher.id,
+        kind: 'need-agent',
+        title: `Nobody is free for ${jobs[job].name}`,
+        question: stopped ? `You stopped ${stopped.name}. Let it carry on, or add another agent and look again.` : 'Add an agent, then look again.',
+        fields: [],
+        choices: [
+          ...(stopped ? [{ value: 'resume', label: `Let ${stopped.name} carry on` }] : []),
+          { value: 'again', label: 'Look again' },
+          { value: 'cancel', label: 'Cancel the project' }
+        ]
+      },
+      'The project needs one more agent'
+    )
+    if (choice === 'cancel') throw new Cancelled(`You cancelled it because nobody was free for ${jobs[job].name}`)
+    if (choice === 'resume' && stopped) this.controls.resume(stopped.id)
   }
 
   private hire(projectId: string, agent: Agent, job: Job, team: Agent[], why: string): void {
