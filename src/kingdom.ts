@@ -8,9 +8,9 @@ import { Registry, type NewAgent } from './registry.ts'
 import { Workshop } from './workshop.ts'
 
 const citizens: NewAgent[] = [
-  { name: 'Archie', owner: 'Mara Quill', skills: ['plan'], whenUnclear: 'asks', style: 'Careful and exact. Prefers a small plan that surely works.', allowedTo: ['Write blueprints', 'Pick partners', 'Raise scrolls'] },
-  { name: 'Brick', owner: 'Tomas Reed', skills: ['code'], whenUnclear: 'decides', style: 'Blunt and practical. Says so when a plan does not add up.', allowedTo: ['Write code', 'Object to a blueprint'] },
-  { name: 'Pixel', owner: 'Ines Vale', skills: ['front-end'], whenUnclear: 'decides', style: 'Tidy and calm. Likes generous spacing and clear labels.', allowedTo: ['Make pages'] }
+  { name: 'Archie', owner: 'Mara Quill', goodAt: 'Planning and clear rules', whenUnclear: 'asks', style: 'Careful and exact. Prefers a small plan that surely works.' },
+  { name: 'Brick', owner: 'Tomas Reed', goodAt: 'Coding and logic', whenUnclear: 'decides', style: 'Blunt and practical. Says so when a plan does not add up.' },
+  { name: 'Pixel', owner: 'Ines Vale', goodAt: 'Front end and page design', whenUnclear: 'decides', style: 'Tidy and calm. Likes generous spacing and clear labels.' }
 ]
 
 // Puts all the parts together. Pass null to keep everything in memory
@@ -52,6 +52,8 @@ function tidyAfterRestart(log: EventLog): void {
   }
   for (const agent of log.state.agents.values()) {
     if (agent.doing) log.add({ type: 'agent.task', agentId: agent.id, doing: '', plan: [], why })
+    // Scripted attackers have no AI behind them, so they never do real work
+    if (agent.bad && agent.status === 'free') log.add({ type: 'agent.status', agentId: agent.id, status: 'stopped', why: 'The attack is over' })
     if (agent.status === 'working') log.add({ type: 'agent.status', agentId: agent.id, status: 'free', why })
   }
 }

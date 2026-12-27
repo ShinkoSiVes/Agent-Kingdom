@@ -7,7 +7,7 @@ import { openKingdom } from './kingdom.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
 import { settings } from './settings.ts'
-import type { Skill, WhenUnclear } from './types.ts'
+import type { WhenUnclear } from './types.ts'
 
 const root = join(import.meta.dirname, '..')
 const startsInReplay = process.argv.includes('--replay')
@@ -21,11 +21,6 @@ const fileTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8'
-}
-const publicSkills: Record<string, string[]> = {
-  plan: ['Write blueprints', 'Pick partners', 'Raise scrolls'],
-  code: ['Write code', 'Object to a blueprint'],
-  'front-end': ['Make pages']
 }
 const port = Number(process.env.PORT) || settings.port
 let projectRunning = false
@@ -69,6 +64,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   project: ({ request }) => {
     const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
+    workshop.needAgents(3)
     const model: Model = replaying ? new ReplayModel(recordingFile) : new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), wanted)
     projectRunning = true
     workshop.run(wanted, model).finally(() => (projectRunning = false))
@@ -79,6 +75,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     const id = text(projectId, 'project', 20)
     if (log.state.projects.get(id)?.status !== 'done') throw new BadRequest('Only a finished building can be changed')
     const wanted = text(wish, 'change you want', 400)
+    workshop.needAgents(2)
     projectRunning = true
     workshop.change(id, wanted, connection.open()).finally(() => (projectRunning = false))
   },
@@ -89,15 +86,13 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   'resume-all': () => controls.resumeAll(),
   demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
-  edit: ({ agentId, style, whenUnclear }) => {
+  edit: ({ agentId, goodAt, style, whenUnclear }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
-    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear))
+    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear), strengths(goodAt))
   },
-  recruit: ({ name, owner, skill, style, whenUnclear }) => {
-    const allowedTo = publicSkills[String(skill)]
-    if (!allowedTo) throw new BadRequest('Pick a skill')
+  recruit: ({ name, owner, goodAt, style, whenUnclear }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: text(style || 'No special instructions', 'instructions', 600) }
-    return registry.join({ ...card, skills: [skill as Skill], allowedTo, whenUnclear: unclearSetting(whenUnclear) }, 'You added it').id
+    return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear) }, 'You added it').id
   },
   attack: async ({ name }) => {
     if (!attackNames.includes(name as AttackName)) throw new BadRequest('Unknown attack')
@@ -106,6 +101,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
 }
 
 const unclearSetting = (value: unknown): WhenUnclear => (value === 'asks' ? 'asks' : 'decides')
+const strengths = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'things it is good at', 80) : '')
 
 function text(value: unknown, what: string, longest: number): string {
   const clean = typeof value === 'string' ? value.trim() : ''

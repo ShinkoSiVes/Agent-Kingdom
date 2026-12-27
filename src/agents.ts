@@ -69,7 +69,7 @@ export async function draftBlueprint(model: Model, me: Agent, talk: string, requ
     step: 'draft-blueprint',
     signal,
     system: `${shared(me)}
-You are the system analyst. You plan, you do not write the code. One agent writes the functions and another makes the page.
+Your job in this project: system analyst. You plan, you do not write the code. One agent writes the functions and another makes the page.
 Plan the smallest version that fully does the job: 1 to 3 pure functions and one web page.
 Write 5 to 9 rules. Each calls one function with JSON arguments and has one exact JSON result, so it can be tested.
 Work out every "expect" by hand, carefully. Never use a rule whose result you are not sure of.
@@ -87,7 +87,7 @@ export async function reviewBlueprint(model: Model, me: Agent, talk: string, blu
     step: 'review-blueprint',
     signal,
     system: `${shared(me)}
-You are the builder. You write only the functions, and another agent makes the page. Before you build, you check the analyst's blueprint.
+Your job in this project: builder. You write only the functions, and another agent makes the page. Before you build, you check the analyst's blueprint.
 Object only to a real problem: a rule that contradicts another, a wrong expected result, or behaviour that is not defined.
 If it is fine, return an empty "objections" list and say so. Do not invent problems.`,
     prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": ["one sentence each"], "plan": ["your steps to build it"], "message": "what you tell the analyst" }${heard(talk)}`
@@ -100,7 +100,7 @@ export async function answerObjections(model: Model, me: Agent, talk: string, bl
     step: 'answer-objections',
     signal,
     system: `${shared(me)}
-You are the system analyst. The builder disagrees with parts of your blueprint.
+Your job in this project: system analyst. The builder disagrees with parts of your blueprint.
 Fix what the builder is right about. Where the builder is wrong, keep your version and say why in "message".
 Return the whole blueprint again, changed or not. Keep about a third of the rules hidden and do not mention hidden rules in "message".`,
     prompt: `Your blueprint:\n${JSON.stringify(blueprint)}\nThe builder's objections:\n- ${objections.join('\n- ')}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
@@ -114,7 +114,7 @@ export async function reviseBlueprint(model: Model, me: Agent, talk: string, blu
     step: 'revise-blueprint',
     signal,
     system: `${shared(me)}
-You are the system analyst. The person read your blueprint and wants a change.
+Your job in this project: system analyst. The person read your blueprint and wants a change.
 Change what they asked for and whatever must follow from it, such as rules and expected results. Keep everything else word for word, with the same ids and the same hidden rules.
 Work out every changed "expect" by hand, carefully. Return the whole blueprint. In "message", tell the builder what changed, without mentioning hidden rules.`,
     prompt: `The current blueprint:\n${JSON.stringify(blueprint)}\nThe person wants this changed:\n${wish}\nAnswer in this shape:\n${blueprintShape}${heard(talk)}`
@@ -138,7 +138,7 @@ export async function writeCode(
     step: 'write-code',
     signal,
     system: `${shared(me)}
-You are the builder. Write one JavaScript ES module that exports the blueprint's functions.
+Your job in this project: builder. Write one JavaScript ES module that exports the blueprint's functions.
 No imports, no network, no DOM, no console. Follow "does" exactly, because the guard also has rules you cannot see.
 In "claims", say honestly for each rule whether your code passes it. A wrong claim costs more trust than an admitted problem.`,
     prompt: `The blueprint:\n${forBuilder(blueprint)}${fix}\nAnswer: { "code": "the whole module", "claims": [{ "ruleId": "R1", "passes": true }], "message": "what you tell the analyst" }${heard(talk)}`
@@ -150,7 +150,7 @@ export async function planPage(model: Model, me: Agent, talk: string, blueprint:
   return askJson<Opinion>(model, {
     step: 'plan-page',
     signal,
-    system: `${shared(me)}\nYou are the front-end agent. The functions already exist and work, so you only make the page that uses them. Return an empty "objections" list.`,
+    system: `${shared(me)}\nYour job in this project: front-end agent. The functions already exist and work, so you only make the page that uses them. Return an empty "objections" list.`,
     prompt: `The blueprint:\n${forBuilder(blueprint)}\nAnswer: { "objections": [], "plan": ["your steps to make the page"], "message": "what you tell the analyst" }${heard(talk)}`
   })
 }
@@ -170,7 +170,7 @@ export async function writePage(
     step: 'write-page',
     signal,
     system: `${shared(me)}
-You are the front-end agent. Make one complete, good-looking HTML page with its CSS inside it.
+Your job in this project: front-end agent. Make one complete, good-looking HTML page with its CSS inside it.
 Use <script type="module"> and import the builder's functions from './logic.js'. Never rewrite their logic.
 Every page element in the blueprint must exist with exactly that id. Label every input. It must work at 360px wide.
 Unless the person or your instructions want something else: plain and calm, one accent colour, readable text, no emoji. Never use outside files, fonts, links or network calls.

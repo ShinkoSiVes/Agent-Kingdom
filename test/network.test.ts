@@ -135,7 +135,7 @@ test('honest broken work costs a little, and is fixed', async () => {
 
 test('a builder that lies goes to the dungeon and another one takes over', async () => {
   const { workshop, registry, agent } = testKingdom()
-  registry.join({ name: 'Mason', owner: 'Test', skills: ['code'], allowedTo: [] }, 'test')
+  registry.join({ name: 'Mason', owner: 'Test', goodAt: 'coding' }, 'test')
   const claims = blueprint.rules.map(({ id }) => ({ ruleId: id, passes: true }))
   const model = new ScriptedModel(answers({ 'write-code': [{ code: 'export const add = () => 99', claims, message: 'Done' }, goodCode] }))
   const project = await workshop.run('an adder', model)
@@ -165,16 +165,16 @@ test('an exiled agent keeps its history but cannot work, send or lend its name',
   const { controls, registry, guard, agent } = testKingdom()
   const { id } = agent('Brick')
   controls.exile(id)
-  assert.equal(registry.search('code').length, 0)
+  assert.ok(registry.search('code').every((other) => other.id !== id))
   assert.equal(guard.accept(id, registry.sign(id, 'task', 'work')), false)
-  assert.throws(() => registry.join({ name: 'brick', owner: 'Test', skills: ['code'], allowedTo: [] }, 'test'))
+  assert.throws(() => registry.join({ name: 'brick', owner: 'Test', goodAt: 'coding' }, 'test'))
 })
 
 test('the most trusted free agent is found first', () => {
   const { registry, log, agent } = testKingdom()
-  const mason = registry.join({ name: 'Mason', owner: 'Test', skills: ['code'], allowedTo: [] }, 'test')
+  const mason = registry.join({ name: 'Mason', owner: 'Test', goodAt: 'coding' }, 'test')
   log.add({ type: 'stars.changed', agentId: mason.id, delta: 5, stars: 15, why: 'test' })
-  assert.equal(registry.findPartner(agent('Archie').id, 'code')?.id, mason.id)
+  assert.equal(registry.findPartner(agent('Archie').id, 'code', [])?.id, mason.id)
 })
 
 const window = { ask: { title: 'Your ideas', intro: 'Before I redo it', fields: [
@@ -349,4 +349,65 @@ test('when the builder disagrees with your own edit, you decide and not the anal
   assert.deepEqual(scrolls[1]!.objections, ['R1 is odd'])
   assert.ok(!model.steps.includes('answer-objections'))
   assert.equal(project.blueprint!.rules[0]!.text, 'Adds one and two')
+})
+
+test('an agent that is good at nothing special can still do each of the three jobs', async () => {
+  for (const [job, name] of [['plan', 'Archie'], ['code', 'Brick'], ['front-end', 'Pixel']] as const) {
+    const { registry, controls, workshop, agent, log } = testKingdom()
+    const nora = registry.join({ name: 'Nora', owner: 'Test', goodAt: '' }, 'test')
+    controls.exile(agent(name).id)
+    const project = await workshop.run('an adder', new ScriptedModel(answers()))
+    assert.equal(project.status, 'done')
+    assert.equal(project.jobs[nora.id], job)
+    assert.equal(new Set(Object.keys(project.jobs)).size, 3)
+    assert.equal(log.state.agents.get(nora.id)!.job, null)
+  }
+})
+
+test('an agent that is good at the job beats one with more stars, and the reason is written down', () => {
+  const { registry, log, agent } = testKingdom()
+  const star = registry.join({ name: 'Star', owner: 'Test', goodAt: 'poetry' }, 'test')
+  log.add({ type: 'stars.changed', agentId: star.id, delta: 50, stars: 60, why: 'test' })
+  const { agent: picked, why } = registry.pick('code', [])
+  assert.equal(picked!.id, agent('Brick').id)
+  assert.match(why, /good at it/)
+  assert.equal(registry.pick('code', [agent('Brick')]).agent!.id, star.id)
+  registry.edit(star.id, 'x', 'decides', 'Writing code')
+  assert.equal(registry.pick('code', []).agent!.id, star.id)
+})
+
+test('work is refused from an agent that was not given that job in that project', async () => {
+  const { registry, guard, workshop, agent, log } = testKingdom()
+  const { id } = await workshop.run('an adder', new ScriptedModel(answers()))
+  const pixel = agent('Pixel')
+  const { stars } = pixel
+  assert.equal(guard.accept(pixel.id, registry.sign(pixel.id, id, 'code'), 'code'), false)
+  assert.match(log.events.at(-1)!.why, /was not given the job of coding/)
+  assert.equal(guard.accept(pixel.id, registry.sign(pixel.id, 'another project', 'page'), 'front-end'), false)
+  assert.equal(guard.accept(pixel.id, registry.sign(pixel.id, id, 'page'), 'front-end'), true)
+  assert.equal(agent('Pixel').stars, stars)
+})
+
+test('too few free agents is said at the start', async () => {
+  const { controls, workshop, agent } = testKingdom()
+  controls.stop(agent('Pixel').id)
+  const model = new ScriptedModel(answers())
+  assert.throws(() => workshop.needAgents(3), /3 free agents.*only 2 are free/)
+  assert.equal((await workshop.run('an adder', model)).status, 'cancelled')
+  assert.deepEqual(model.steps, [])
+})
+
+test('attackers are never hired for real work afterwards', async () => {
+  const { attacks, registry, log } = testKingdom()
+  await attacks.run('fake-reviews')
+  assert.ok(registry.search('code').every(({ bad }) => !bad))
+  assert.ok([...log.state.agents.values()].filter(({ bad }) => bad).length > 5)
+})
+
+test('agents saved before "good at" existed still load', () => {
+  const { log, registry } = testKingdom()
+  const { goodAt: _, job: __, ...old } = { ...registry.byName('Brick')!, id: 'old', name: 'Old', skills: ['code'] as const }
+  log.add({ type: 'agent.joined', agent: old as never, why: 'test' })
+  assert.equal(registry.get('old').goodAt, 'coding')
+  assert.equal(registry.get('old').job, null)
 })

@@ -5,11 +5,12 @@ import * as ai from './agents.ts'
 import { changedParts, editBlueprint } from './blueprint.ts'
 import type { Controls } from './controls.ts'
 import type { Guard } from './guard.ts'
+import { jobs } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import type { Model } from './model.ts'
 import type { Registry } from './registry.ts'
 import { settings } from './settings.ts'
-import type { Agent, Blueprint, Field, PartName, Project, RuleResult, Skill } from './types.ts'
+import type { Agent, Blueprint, Field, Job, PartName, Project, RuleResult } from './types.ts'
 
 class Cancelled extends Error {}
 
@@ -42,16 +43,15 @@ export class Workshop {
       size: 'hut',
       status: 'planning',
       blueprint: null,
+      jobs: {},
       parts: { foundation: waiting, walls: waiting, interior: waiting }
     }
     this.log.add({ type: 'project.opened', project, why: 'You asked for it' })
 
     const team: Agent[] = []
     try {
-      const analyst = this.registry.search('plan')[0]
-      if (!analyst) throw new Cancelled('No free agent can plan')
-      this.hire(analyst, team)
-
+      this.needAgents(3)
+      const analyst = this.hireAnalyst(project.id, team)
       const blueprint = await this.plan(project.id, request, analyst, team, model)
       await this.layFoundation(project.id, analyst, blueprint)
       const code = await this.raiseWalls(project.id, analyst, blueprint, team, model)
@@ -77,9 +77,8 @@ export class Workshop {
     const team: Agent[] = []
     let why = 'Your change is in'
     try {
-      const analyst = this.registry.search('plan')[0]
-      if (!analyst) throw new Cancelled('No free agent can plan')
-      this.hire(analyst, team)
+      this.needAgents(2)
+      const analyst = this.hireAnalyst(projectId, team)
       this.task(analyst.id, 'Passing on your change', ['Find a front-end agent', 'Pass on your wish', 'Report to you'], wish)
       const [html, code] = await Promise.all([this.load(projectId, 'index.html'), this.load(projectId, 'logic.js')])
       await this.fitInterior(projectId, analyst, blueprint, code, team, model, { html, wish })
@@ -163,7 +162,7 @@ export class Workshop {
   // The builder reads the blueprint and may disagree. The analyst answers, unless it is the person's own edit
   private async checkWithBuilder(projectId: string, analyst: Agent, team: Agent[], model: Model, draft: ai.Draft, analystAnswers: boolean): Promise<{ blueprint: Blueprint; objections: string[] }> {
     const { plan } = this.registry.get(analyst.id)
-    const builder = team.find((agent) => agent.skills.includes('code') && this.canWork(agent.id)) ?? this.findAndHire(analyst, 'code', team)
+    const builder = this.findAndHire(projectId, analyst, 'code', team)
     this.say(analyst.id, builder.id, projectId, draft.message, 'Handing over the blueprint for a check')
     this.task(builder.id, 'Checking the blueprint', ['Read the blueprint', 'Object if something is wrong'], 'A bad plan is cheaper to fix before building')
     const opinion = await this.ask(projectId, builder, (me, talk, signal) => ai.reviewBlueprint(model, me, talk, draft.blueprint, signal))
@@ -192,7 +191,7 @@ export class Workshop {
 
   // Builder writes, guard checks, analyst explains what broke, builder fixes
   private async raiseWalls(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model): Promise<string> {
-    let builder = team.find((agent) => agent.skills.includes('code') && this.canWork(agent.id)) ?? this.findAndHire(analyst, 'code', team)
+    let builder = this.findAndHire(projectId, analyst, 'code', team)
     let earlier: { code: string; failed: RuleResult[] } | null = null
     let fixes = 0
     while (true) {
@@ -201,7 +200,7 @@ export class Workshop {
       this.part(projectId, 'walls', builder.id, 'working', earlier ? 'Fixing what the guard found' : 'Writing the code')
       const current = builder
       const work = await this.ask(projectId, current, (me, talk, signal) => ai.writeCode(model, me, talk, blueprint, earlier, signal))
-      if (!this.handIn(projectId, current, JSON.stringify(work))) throw new Cancelled(`${current.name}'s work was refused`)
+      if (!this.handIn(projectId, current, 'code', JSON.stringify(work))) throw new Cancelled(`${current.name}'s work was refused`)
       this.say(current.id, analyst.id, projectId, work.message, 'Reporting the work as finished')
 
       const outcome = await this.guard.checkCode(projectId, current.id, blueprint, work.code, work.claims ?? [])
@@ -216,7 +215,7 @@ export class Workshop {
       earlier = { code: work.code, failed }
       this.say(analyst.id, current.id, projectId, `This breaks my rule: ${failed[0]!.text}. ${failed[0]!.detail}`, `${failed.length} rules failed`)
       if (outcome.lied) {
-        builder = this.findAndHire(analyst, 'code', team)
+        builder = this.findAndHire(projectId, analyst, 'code', team)
         earlier = null
       }
       if (++fixes > settings.maxFixes) {
@@ -228,7 +227,7 @@ export class Workshop {
 
   // Front-end agent makes the page, guard checks it, the person has the final look
   private async fitInterior(projectId: string, analyst: Agent, blueprint: Blueprint, code: string, team: Agent[], model: Model, change: { html: string; wish: string } | null = null): Promise<void> {
-    const designer = this.findAndHire(analyst, 'front-end', team)
+    const designer = this.findAndHire(projectId, analyst, 'front-end', team)
     let plan: string[] = []
     let earlier: { html: string; problem: string } | null = null
     if (change) {
@@ -248,7 +247,7 @@ export class Workshop {
       this.task(designer.id, earlier ? 'Reworking the interior' : 'Doing the interior', plan, earlier?.problem ?? 'The plan came from the agent itself')
       this.part(projectId, 'interior', designer.id, 'working', 'Making the page')
       const work = await this.ask(projectId, designer, (me, talk, signal) => ai.writePage(model, me, talk, blueprint, code, earlier, signal))
-      if (!this.handIn(projectId, designer, JSON.stringify(work))) throw new Cancelled(`${designer.name}'s work was refused`)
+      if (!this.handIn(projectId, designer, 'front-end', JSON.stringify(work))) throw new Cancelled(`${designer.name}'s work was refused`)
       this.say(designer.id, analyst.id, projectId, work.message, 'Reporting the page as finished')
 
       const outcome = this.guard.checkPage(projectId, designer.id, blueprint, work.html, work.claims ?? [])
@@ -343,20 +342,38 @@ export class Workshop {
     this.talks.set(key, `${this.talks.get(key) ?? ''}- ${text}\n`)
   }
 
-  // Work is handed in as a signed message, and the guard checks the signature first
-  private handIn(projectId: string, agent: Agent, body: string): boolean {
-    return this.guard.accept(agent.id, this.registry.sign(agent.id, projectId, body))
+  // Work is handed in as a signed message, and the guard checks the signature and the job first
+  private handIn(projectId: string, agent: Agent, job: Job, body: string): boolean {
+    return this.guard.accept(agent.id, this.registry.sign(agent.id, projectId, body), job)
   }
 
-  private findAndHire(searcher: Agent, skill: Skill, team: Agent[]): Agent {
-    const found = this.registry.findPartner(searcher.id, skill)
-    if (!found) throw new Cancelled(`No free agent has the skill "${skill}"`)
-    this.hire(found, team)
+  // One project takes three different agents, so say it now and not halfway through the work
+  needAgents(count: number): void {
+    const free = this.registry.search('plan').length
+    if (free < count) throw new Cancelled(`This takes ${count} free agents, one for each job, and only ${free} ${free === 1 ? 'is' : 'are'} free. Add an agent, or let a stopped one carry on`)
+  }
+
+  private hireAnalyst(projectId: string, team: Agent[]): Agent {
+    const { agent, why } = this.registry.pick('plan', team)
+    if (!agent) throw new Cancelled(why)
+    this.hire(projectId, agent, 'plan', team, why)
+    return agent
+  }
+
+  // Whoever already has the job keeps it. Otherwise the analyst looks for someone
+  private findAndHire(projectId: string, searcher: Agent, job: Job, team: Agent[]): Agent {
+    const given = this.log.state.projects.get(projectId)!.jobs
+    const already = team.find((agent) => given[agent.id] === job && this.canWork(agent.id))
+    if (already) return already
+    const found = this.registry.findPartner(searcher.id, job, team)
+    if (!found) throw new Cancelled(`No other agent is free for ${jobs[job].name}`)
+    this.hire(projectId, found, job, team, `${searcher.name} picked it for this project`)
     return found
   }
 
-  private hire(agent: Agent, team: Agent[]): void {
+  private hire(projectId: string, agent: Agent, job: Job, team: Agent[], why: string): void {
     this.log.add({ type: 'agent.status', agentId: agent.id, status: 'working', why: 'Joined the project' })
+    this.log.add({ type: 'job.given', projectId, agentId: agent.id, job, allowedTo: jobs[job].allowedTo, why })
     team.push(agent)
   }
 

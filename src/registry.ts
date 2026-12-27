@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { makeKeys, signMessage, type Envelope } from './identity.ts'
+import { jobs, jobsThatFit } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import { settings } from './settings.ts'
-import type { Agent, Skill, WhenUnclear } from './types.ts'
+import type { Agent, Job, WhenUnclear } from './types.ts'
 
 export interface NewAgent {
   name: string
   owner: string
-  skills: Skill[]
-  allowedTo: string[]
+  goodAt: string
   bad?: boolean
   style?: string
   whenUnclear?: WhenUnclear
@@ -50,8 +50,10 @@ export class Registry {
       id: randomUUID().slice(0, 8),
       name: card.name,
       owner: card.owner,
-      skills: card.skills,
-      allowedTo: card.allowedTo,
+      goodAt: card.goodAt,
+      skills: jobsThatFit(card.goodAt),
+      job: null,
+      allowedTo: [],
       publicKey: keys.publicKey,
       stars: settings.stars.start,
       status: 'free',
@@ -67,10 +69,10 @@ export class Registry {
     return agent
   }
 
-  // Changes how an agent works, never its stars, skills or permissions. A busy agent follows it from its next step
-  edit(agentId: string, style: string, whenUnclear: WhenUnclear): void {
+  // Changes how an agent works, never its stars or permissions. A busy agent follows it from its next step
+  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt): void {
     if (this.get(agentId).status === 'exiled') throw new Error('An exiled agent cannot be edited')
-    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, why: 'You changed how it works' })
+    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), why: 'You changed how it works' })
   }
 
   // Signs with the agent's own key. `from` can be faked, the key cannot
@@ -82,28 +84,33 @@ export class Registry {
     return signMessage({ from, taskId, counter, body }, privateKey)
   }
 
-  // Free agents with the skill, most stars first. Reviews are not looked at
-  search(skill: Skill): Agent[] {
+  // Everyone who is free. First agents that are good at the job, then all-rounders, and last the ones
+  // that are better at another job. Stars decide between equals, and reviews are not looked at
+  search(job: Job): Agent[] {
+    const fit = ({ skills }: Agent) => (skills.includes(job) ? 2 : skills.length ? 0 : 1)
     return [...this.log.state.agents.values()]
-      .filter((agent) => agent.skills.includes(skill) && agent.status === 'free')
-      .sort((a, b) => b.stars - a.stars)
+      .filter((agent) => agent.status === 'free')
+      .sort((a, b) => fit(b) - fit(a) || b.stars - a.stars)
+  }
+
+  // Picks someone for a job and says why. Nobody takes two jobs in one project, so the team is left out
+  pick(job: Job, team: Agent[]): { agent: Agent | null; found: Agent[]; why: string } {
+    const found = this.search(job).filter((agent) => !team.some(({ id }) => id === agent.id))
+    const agent = found[0] ?? null
+    const { name } = jobs[job]
+    if (!agent) return { agent, found, why: `Needed someone for ${name}, but no other agent is free` }
+    const good = found.filter((other) => other.skills.includes(job)).length
+    const reason = good > 1
+      ? `the most trusted of ${good} free agents that are good at it`
+      : good === 1 ? 'the only free agent that is good at it' : 'because nobody free is especially good at it'
+    return { agent, found, why: `Needed someone for ${name}. Picked ${agent.name}, ${reason} (${agent.stars} stars)` }
   }
 
   // An agent looks for a partner by itself and says why it picked them
-  findPartner(searcherId: string, skill: Skill): Agent | null {
-    const found = this.search(skill).filter((agent) => agent.id !== searcherId)
-    const picked = found[0] ?? null
-    this.log.add({
-      type: 'directory.searched',
-      agentId: searcherId,
-      skill,
-      found: found.map((agent) => ({ id: agent.id, stars: agent.stars })),
-      pickedId: picked?.id ?? null,
-      why: picked
-        ? `Needed the skill "${skill}". Picked ${picked.name}, ${found.length > 1 ? `the most trusted of ${found.length} free agents` : 'the only free agent with it'} (${picked.stars} stars)`
-        : `Needed the skill "${skill}", but nobody free has it`
-    })
-    return picked
+  findPartner(searcherId: string, job: Job, team: Agent[]): Agent | null {
+    const { agent, found, why } = this.pick(job, team)
+    this.log.add({ type: 'directory.searched', agentId: searcherId, skill: job, found: found.map(({ id, stars }) => ({ id, stars })), pickedId: agent?.id ?? null, why })
+    return agent
   }
 
   private saveKeys(): void {
