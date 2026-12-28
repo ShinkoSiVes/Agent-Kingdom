@@ -20,12 +20,12 @@ const sun = new THREE.DirectionalLight('#fff0cf', 2.4)
 sun.position.set(-22, 40, 26)
 sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048)
-Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, far: 130 })
+Object.assign(sun.shadow.camera, { left: -64, right: 64, top: 64, bottom: -64, far: 140 })
 scene.add(sun)
-makeLand(scene)
+const land = makeLand(scene)
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300)
-const start = { x: -1.5, z: 12, height: 33 }
+const start = { x: -2, z: 12, height: 40 }
 const view = { ...start, toX: start.x, toZ: start.z, toHeight: start.height }
 const people = new Map()
 const buildings = new Map()
@@ -646,6 +646,7 @@ renderer.setAnimationLoop((now) => {
   for (const building of buildings.values()) building.update(seconds)
   for (const wall of extras) wall.update(seconds)
   if (!calm) for (const { house } of homes.values()) house.update(seconds)
+  land.update(seconds)
   const ease = calm ? 1 : 1 - Math.exp(-seconds * 4)
   view.x += (view.toX - view.x) * ease
   view.z += (view.toZ - view.z) * ease
