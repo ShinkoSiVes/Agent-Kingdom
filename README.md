@@ -22,7 +22,8 @@ the kingdom answers each part:
 | Three attacks | Impersonation, fake reviews and bad work. You can run each one yourself |
 
 The light follows the clock of your computer: dawn, day, sunset and night, when the lamps go on. Add
-`?time=18:10` to the address to see another time.
+`?time=18:10` to the address to see another time. On holidays the plaza is decorated: Christmas, New Year,
+Chinese New Year, Valentine's Day, Easter and Halloween. `?date=10-31` shows another day.
 
 The 3D view is there so you can watch the teamwork, the arguments and the attacks happen instead of
 reading them in a log.
@@ -140,6 +141,7 @@ npm run typecheck
 | `public/claude-models.js` | The Claude models an agent can run on, and the house that comes with each |
 | `public/looks.js`, `public/models.js` | What agents can wear, and every 3D model, made of plain boxes |
 | `public/sky.js` | The light for every time of the day |
+| `public/holidays.js` | Which holiday it is, and its decorations |
 | `public/fonts/` | Jersey 15 and Jacquard 24, two free pixel fonts with their licenses |
 | `public/land.js` | The land: paths, dungeon and gate, and the random trees, ponds and animals around them. Add `?seed=123` to the address to get the same land again |
 

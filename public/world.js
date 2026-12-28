@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { box, Building, Castle, Home, makeLand, makePerson, makeProp, places } from './models.js'
 import { outfitOf } from './looks.js'
 import { makeSky } from './sky.js'
+import { celebrate } from './holidays.js'
 import { state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
@@ -17,6 +18,8 @@ renderer.shadowMap.type = THREE.BasicShadowMap
 const scene = new THREE.Scene()
 const land = makeLand(scene)
 makeSky(scene, land)
+const party = celebrate(scene)
+export const greeting = party.greeting
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300)
 const start = { x: -2, z: 12, height: 40 }
@@ -683,6 +686,7 @@ renderer.setAnimationLoop((now) => {
   for (const wall of extras) wall.update(seconds)
   if (!calm) for (const house of [library, ...[...homes.values()].map((home) => home.house)]) house.update(seconds)
   land.update(seconds)
+  if (!calm) party.update(clock.getElapsed())
   const ease = calm ? 1 : 1 - Math.exp(-seconds * 4)
   view.x += (view.toX - view.x) * ease
   view.z += (view.toZ - view.z) * ease
