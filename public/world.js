@@ -531,8 +531,8 @@ export function showEvent(event, instant = false) {
   if (instant) return void show(event, true)
   // STOP must look as instant as it is
   if (event.type === 'agent.status' && (event.status === 'stopped' || people.get(event.agentId)?.pause) && !state.agents.get(event.agentId).bad) return void setStatus(event.agentId, event.status, false)
-  // You ended the project, so show how it ended and skip the scenes that are left
-  if (event.type === 'project.status' && event.status !== 'building') for (const late of lines.build.splice(0)) show(late, true)
+  // You cancelled the project or tore it down, so skip the scenes that are left
+  if (event.type === 'project.status' && ['cancelled', 'demolished'].includes(event.status)) for (const late of lines.build.splice(0)) show(late, true)
   const line = partOfAttack(event) ? 'attack' : 'build'
   lines[line].push(event)
   if (!busy.has(line)) work(line)
