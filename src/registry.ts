@@ -72,6 +72,7 @@ export class Registry {
       bad: card.bad ?? false,
       style: card.style ?? '',
       whenUnclear: card.whenUnclear ?? 'decides',
+      notes: [],
       ...(card.look && { look: card.look }),
       model: card.model ?? usualModel,
       doing: '',

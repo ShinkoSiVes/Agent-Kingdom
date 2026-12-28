@@ -20,6 +20,9 @@ export const settings = {
   // How many windows an agent may open for one step before it has to get on with the work
   maxWindows: 2,
 
+  // How many library topics one agent can remember. Every note costs tokens at each step
+  maxTopics: 3,
+
   // How long AI-written code may run before it is killed
   codeTimeLimitMs: 4000,
 

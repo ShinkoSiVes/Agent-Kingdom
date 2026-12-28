@@ -9,7 +9,7 @@ export interface Part {
 }
 // What an agent does when something is not clear: ask the person, or decide and say so
 export type WhenUnclear = 'asks' | 'decides'
-export type AgentStatus = 'free' | 'working' | 'stopped' | 'dungeon' | 'exiled'
+export type AgentStatus = 'free' | 'working' | 'studying' | 'stopped' | 'dungeon' | 'exiled'
 
 export type ClaudeModelId = 'haiku' | 'sonnet' | 'opus'
 
@@ -19,6 +19,12 @@ export interface Look {
   hat: string
   skin: string
   accessory: string
+}
+
+// What an agent wrote down in the library, and its person agreed to
+export interface Note {
+  topic: string
+  points: string[]
 }
 
 // The public ID card of an agent
@@ -40,6 +46,7 @@ export interface Agent {
   // Instructions in plain words. The agent follows them at every step, and they never touch its stars
   style: string
   whenUnclear: WhenUnclear
+  notes: Note[]
   look?: Look
   // The Claude model it runs on. The house it lives in shows which one
   model: ClaudeModelId
@@ -128,12 +135,14 @@ export interface Scroll {
   id: string
   projectId: string
   agentId: string
-  kind: 'agent-window' | 'approve-blueprint' | 'fix-failed' | 'final-look' | 'need-agent'
+  kind: 'agent-window' | 'approve-blueprint' | 'fix-failed' | 'final-look' | 'need-agent' | 'library-notes'
   title: string
   question: string
   // Parts of the blueprint that differ from what you saw last, and what the builder says about your edit
   changed?: string[]
   objections?: string[]
+  // The notes an agent wrote in the library, for you to read
+  points?: string[]
   choices: { value: string; label: string }[]
   fields: Field[]
 }
@@ -150,6 +159,7 @@ export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'agent.joined'; agent: Agent }
   | { type: 'agent.status'; agentId: string; status: AgentStatus }
   | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look; model?: ClaudeModelId }
+  | { type: 'agent.notes'; agentId: string; notes: Note[] }
   | { type: 'job.given'; projectId: string; agentId: string; job: Job; allowedTo: string[] }
   | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
   | { type: 'agent.said'; agentId: string; toId: string | null; text: string; projectId: string | null }

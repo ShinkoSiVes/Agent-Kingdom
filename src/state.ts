@@ -18,7 +18,7 @@ export function applyEvent(state: State, event: KingdomEvent): void {
   switch (event.type) {
     case 'agent.joined':
       // Agents saved before "good at" existed get it from their old skill
-      state.agents.set(event.agent.id, { ...event.agent, model: event.agent.model ?? usualModel, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobs[job].name).join(', '), job: null, allowedTo: [] })
+      state.agents.set(event.agent.id, { ...event.agent, notes: event.agent.notes ?? [], model: event.agent.model ?? usualModel, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobs[job].name).join(', '), job: null, allowedTo: [] })
       break
     case 'agent.status': {
       const agent = state.agents.get(event.agentId)!
@@ -34,6 +34,9 @@ export function applyEvent(state: State, event: KingdomEvent): void {
     }
     case 'agent.edited':
       Object.assign(state.agents.get(event.agentId)!, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }), ...(event.model && { model: event.model }) })
+      break
+    case 'agent.notes':
+      state.agents.get(event.agentId)!.notes = event.notes
       break
     case 'agent.task': {
       const agent = state.agents.get(event.agentId)!

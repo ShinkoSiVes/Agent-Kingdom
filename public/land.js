@@ -9,7 +9,8 @@ export const places = {
   demolisher: { x: 5.6, z: 17.4 },
   gate: { x: 16, z: 13 },
   outside: { x: 25, z: 13 },
-  dungeon: { x: -15, z: 13 }
+  dungeon: { x: -15, z: 13 },
+  library: { x: 11.2, z: 8 }
 }
 
 // ---------- Where nature may grow ----------
@@ -24,6 +25,7 @@ const village = [
   [-6, 14, 7, 19], // The plaza, the guard and the demolisher
   [14.5, 17.6, 5.5, 21.5], // The gate
   [-20, -10, 9.5, 16.5], // The dungeon
+  [8, 14.5, 5, 11], // The library
   [-36, 4, 18, 37] // The houses
 ]
 const keepAway = 3

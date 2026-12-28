@@ -48,17 +48,17 @@ export class Controls {
 
   stop(agentId: string, why = 'You pressed STOP'): void {
     const { status } = this.registry.get(agentId)
-    if (status !== 'free' && status !== 'working') return
+    if (!['free', 'working', 'studying'].includes(status)) return
     this.log.add({ type: 'agent.status', agentId, status: 'stopped', why })
     this.running.get(agentId)?.abort()
   }
 
   // An attacker stays stopped, or it could be hired for real work
   resume(agentId: string): void {
-    const { status: before, bad } = this.registry.get(agentId)
+    const { status: before, bad, doing, job } = this.registry.get(agentId)
     if (before !== 'stopped' || bad) return
     const waiting = this.waitingForResume.get(agentId) ?? []
-    const status = this.registry.get(agentId).doing ? 'working' : 'free'
+    const status = !doing ? 'free' : job ? 'working' : 'studying'
     this.log.add({ type: 'agent.status', agentId, status, why: 'You let it carry on' })
     this.waitingForResume.delete(agentId)
     for (const carryOn of waiting) carryOn()

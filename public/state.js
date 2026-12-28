@@ -9,13 +9,14 @@ export function applyEvent(event) {
   const agent = state.agents.get(event.agentId)
   const project = state.projects.get(event.projectId)
   switch (event.type) {
-    case 'agent.joined': state.agents.set(event.agent.id, { ...event.agent, model: event.agent.model ?? usualModel, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobNames[job]).join(', '), job: null, allowedTo: [] }); break
+    case 'agent.joined': state.agents.set(event.agent.id, { ...event.agent, notes: event.agent.notes ?? [], model: event.agent.model ?? usualModel, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobNames[job]).join(', '), job: null, allowedTo: [] }); break
     case 'agent.status':
       agent.status = event.status
       if (!['working', 'stopped'].includes(event.status)) Object.assign(agent, { job: null, allowedTo: [] })
       break
     case 'job.given': Object.assign(agent, { job: event.job, allowedTo: event.allowedTo }); break
     case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }), ...(event.model && { model: event.model }) }); break
+    case 'agent.notes': agent.notes = event.notes; break
     case 'agent.task': agent.doing = event.doing; agent.plan = event.plan; agent.doingWhy = event.why; break
     case 'stars.changed': agent.stars = event.stars; agent.starsWhy = event.why; break
     case 'review.posted': state.reviews.push(event.review); break
@@ -42,6 +43,7 @@ export function describe(event) {
     // Lines that only repeat the one next to them are left out. The full record is in the log file
     case 'agent.status': return ['Joined the project', 'The project is over'].includes(event.why) || state.agents.get(event.agentId).bad && event.status === 'stopped' ? null : {
       working: { text: `${who} started working`, tone: '' },
+      studying: { text: `${who} went to the library`, tone: 'you' },
       free: { text: `${who} is free again`, tone: '' },
       stopped: { text: `${who} was stopped`, tone: 'you' },
       dungeon: { text: `${who} was sent to the dungeon`, tone: 'trouble' },
@@ -49,6 +51,7 @@ export function describe(event) {
     }[event.status]
     case 'job.given': return { text: `${who} got a job: ${jobNames[event.job].toLowerCase()}`, tone: '' }
     case 'agent.task': return event.doing && !/^(Waiting|Standing)/.test(event.doing) ? { text: `${who}: ${event.doing}`, tone: '' } : null
+    case 'agent.notes': return { text: `You changed what ${who} knows`, tone: 'you' }
     case 'agent.edited': return { text: `You edited ${who}`, tone: 'you' }
     case 'agent.said': return { text: `${who}${event.toId ? ` to ${nameOf(event.toId)}` : ''}: “${event.text}”`, tone: '' }
     case 'stars.changed': return { text: `${who} ${event.delta > 0 ? 'gained' : 'lost'} ${Math.abs(event.delta)} stars, now ${event.stars}`, tone: event.delta > 0 ? 'good' : 'trouble' }
