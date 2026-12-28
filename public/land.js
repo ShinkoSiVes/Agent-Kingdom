@@ -336,14 +336,58 @@ function gateParts() {
   return parts
 }
 
-// A low cell with bars, open at the top so prisoners can be seen
+// The dungeon. The two sides you look through have bars instead of walls, so prisoners can be seen
 function dungeonParts() {
   const { x, z } = places.dungeon
-  const parts = [[[x, 0, z], [9, 0.2, 6], '#4b4d5c'], [[x, 0.2, z - 2.8], [9, 2.6, 0.5], '#5d6072'], [[x, 2.3, z + 2.8], [8.4, 0.2, 0.2], '#23242e']]
-  for (const side of [-4.3, 4.3]) parts.push([[x + side, 0.2, z], [0.5, 2.6, 6], '#5d6072'], [[x + side, 0.2, z + 2.8], [0.8, 3, 0.8], '#6d7084'], ...torch(x + side, 3.2, z + 2.8))
-  for (let i = 0; i < 10; i++) parts.push([[x - 3.7 + i * 0.82, 0.2, z + 2.8], [0.12, 2.2, 0.12], '#23242e'])
-  for (let i = 0; i < 6; i++) parts.push([[x - 3.8 + i * 1.5, 2.8, z - 2.8], [0.8, 0.45, 0.6], '#6d7084'], [[x - 3.2 + i * 1.3, 0.2, z - 1.6 + (i % 3) * 1.5], [1, 0.03, 0.9], '#565869'])
-  return parts
+  const stone = ['#5a5d70', '#525568', '#636679']
+  const iron = '#23242e'
+  const parts = [[[0, 0, 0], [10, 0.2, 7], '#3b3d4a']]
+  const shade = (i, j) => stone[Math.floor(noise(i * 3 + 1, j * 5 + 2) * 3)]
+
+  // Floor tiles, some of them darker
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 5; j++) parts.push([[-3.85 + i * 1.1, 0.2, -2.3 + j * 1.1], [1.02, 0.05, 1.02], noise(i, j) > 0.7 ? '#4a4c5a' : '#565869'])
+
+  // Brick walls at the back and on the left
+  for (let row = 0; row < 5; row++) {
+    for (let i = 0; i < 6; i++) parts.push([[-3.75 + i * 1.5 + (row % 2) * 0.35, 0.2 + row * 0.62, -3], [1.44, 0.58, 0.6], shade(i, row)])
+    for (let i = 0; i < 4; i++) parts.push([[-4.5, 0.2 + row * 0.62, -2 + i * 1.5 - (row % 2) * 0.35], [0.6, 0.58, 1.44], shade(i, row + 7)])
+  }
+  parts.push([[0, 0.2, -3.05], [9, 3.1, 0.4], '#343643'], [[-4.55, 0.2, 0], [0.4, 3.1, 6], '#343643'])
+  for (let i = 0; i < 6; i++) parts.push([[-3.4 + i * 1.4, 3.3, -3], [0.75, 0.5, 0.65], '#6d7084'])
+  for (let i = 0; i < 4; i++) parts.push([[-4.5, 3.3, -1.7 + i * 1.4], [0.65, 0.5, 0.75], '#6d7084'])
+
+  // Corner towers with a pointed roof and one lit window
+  for (const [side, back, tall] of [[-4.5, -3, 5.4], [4.5, -3, 4.4]]) {
+    parts.push([[side, 0, back], [2.1, 0.5, 2.1], '#454758'], [[side, 0.5, back], [1.8, tall - 0.5, 1.8], '#5a5d70'], [[side, tall * 0.55, back], [1.86, 0.18, 1.86], '#6d7084'], [[side, tall, back], [2.2, 0.35, 2.2], '#6d7084'])
+    for (let i = 0; i < 4; i++) parts.push([[side, tall + 0.35 + i * 0.45, back], [1.9 - i * 0.5, 0.45, 1.9 - i * 0.5], i % 2 ? '#3a2b4d' : '#46345c'])
+    parts.push([[side + 0.2, tall - 1.3, back + 0.92], [0.4, 0.7, 0.06], '#ffb347'], [[side + 0.92, tall - 1.3, back + 0.2], [0.06, 0.7, 0.4], '#ffb347'])
+  }
+
+  // Bars at the front, and on the right next to the gate
+  const bar = (at, across) => parts.push([at, [0.13, 2.1, 0.13], iron], [[at[0], 2.75, at[2]], [0.07, 0.3, 0.07], '#6d7084'], [[at[0], 0.2, at[2]], across, '#454758'])
+  for (let i = 0; i < 13; i++) bar([-3.9 + i * 0.65, 0.6, 3], [0.65, 0.4, 0.5])
+  for (let i = 0; i < 4; i++) bar([4.5, 0.6, -1.8 + i * 0.65], [0.5, 0.4, 0.65])
+  for (const y of [1.1, 2.45]) parts.push([[0, y, 3], [8.6, 0.14, 0.18], iron], [[4.5, y, -0.8], [0.18, 0.14, 2.4], iron])
+  for (const side of [-4.5, 4.5]) parts.push([[side, 0, 3], [1, 3, 1], '#5a5d70'], [[side, 3, 3], [1.25, 0.3, 1.25], '#6d7084'], ...torch(side, 3.3, 3))
+
+  // The gate looks at the plaza. Its bars are pulled up, and a skull hangs above it
+  for (const side of [0.35, 2.35]) parts.push([[4.6, 0, side], [0.8, 3, 0.5], '#6d7084'])
+  parts.push([[4.6, 2.9, 1.35], [0.9, 0.8, 2.5], '#5a5d70'], [[4.6, 3.7, 1.35], [1.1, 0.22, 2.7], '#6d7084'])
+  for (let i = 0; i < 4; i++) parts.push([[4.6, 2.2, 0.8 + i * 0.37], [0.12, 0.75, 0.12], iron])
+  parts.push([[5.08, 3.05, 1.35], [0.1, 0.45, 0.6], '#efe9d8'], [[5.08, 2.92, 1.35], [0.1, 0.16, 0.36], '#efe9d8'])
+  for (const eye of [1.2, 1.5]) parts.push([[5.14, 3.18, eye], [0.04, 0.16, 0.14], iron])
+
+  // Straw beds, a bucket, and chains on the back wall
+  for (const bed of [-2.9, 0.2]) parts.push([[bed, 0.25, -2.1], [1.7, 0.18, 0.9], '#c9a24e'], [[bed + 0.15, 0.4, -2.05], [1.2, 0.1, 0.65], '#dcb964'], [[bed - 0.6, 0.42, -2.1], [0.4, 0.14, 0.6], '#b7a78a'])
+  parts.push([[2.3, 0.25, -2.2], [0.5, 0.5, 0.5], '#8d5a2f'], [[2.3, 0.45, -2.2], [0.55, 0.1, 0.55], '#4b4d5c'])
+  for (const chain of [-1.5, -1, 1.6, 2.1]) {
+    for (let link = 0; link < 4; link++) parts.push([[chain, 2.35 - link * 0.22, -2.62], [link % 2 ? 0.07 : 0.16, 0.18, 0.08], '#a3a7b8'])
+    parts.push([[chain, 1.42, -2.6], [0.28, 0.2, 0.14], '#a3a7b8'])
+  }
+
+  // Moss, so it looks old
+  for (const [mx, my, mz, w, d] of [[-2.4, 0.2, 3.3, 0.9, 0.2], [2.8, 0.2, 3.3, 0.6, 0.2], [-3.9, 0.25, 2.2, 0.5, 0.6], [1.2, 3.3, -2.72, 0.8, 0.14]]) parts.push([[mx, my, mz], [w, 0.14, d], '#5d8a4c'])
+  return parts.map(([[a, y, b], size, color]) => [[x + a, y, z + b], size, color])
 }
 
 // Builds the whole land. Call update(seconds) for every picture, so the animals move
