@@ -21,7 +21,7 @@ const startsInReplay = process.argv.includes('--replay')
 const recordingFile = join(root, 'recordings', 'demo.json')
 const dataFolder = join(root, 'data', startsInReplay ? 'replay' : 'live')
 const kingdom = openKingdom(dataFolder)
-const { log, registry, controls, attacks, workshop } = kingdom
+const { log, registry, controls, attacks, workshop, library } = kingdom
 
 const fileTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -120,6 +120,19 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   recruit: ({ name, owner, goodAt, style, whenUnclear, look, model }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }
     return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look), model: chosenModel(model) ?? usualModel }, 'You added it').id
+  },
+  // Only this button sends an agent to the library. The study itself goes on in the background
+  study: ({ agentId, topic }) => {
+    if (replaying) throw new BadRequest('A recorded run cannot change, so nobody can study here')
+    const id = text(agentId, 'agent', 20)
+    const wanted = text(topic, 'topic', 300)
+    const problem = library.problem(id, wanted)
+    if (problem) throw new BadRequest(problem)
+    void library.study(id, wanted, connection.open())
+  },
+  unlearn: ({ agentId, topic }) => {
+    if (replaying) throw new BadRequest('A recorded run cannot change, so notes are locked here')
+    library.forget(text(agentId, 'agent', 20), text(topic, 'topic', 300))
   },
   attack: async ({ name }) => {
     if (!attackNames.includes(name as AttackName)) throw new BadRequest('Unknown attack')

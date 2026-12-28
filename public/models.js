@@ -401,7 +401,16 @@ export class Castle {
 const homes = {
   haiku: { w: 5, d: 4, rows: 3, roof: 'long', colors: ['#a9803f', '#bd9450'], walls: { main: '#a8713f', other: '#99643a', corner: '#6b4526' } },
   sonnet: { w: 5, d: 4, rows: 6, roof: 'long', colors: ['#3f5f9e', '#5074b5'], walls: { main: '#c3c6cf', other: '#b1b5c0', corner: '#7f8494' } },
-  opus: { w: 7, d: 4, rows: 6, roof: 'front', colors: ['#6b3fa0', '#7f52b5'], walls: { main: '#f1e6cf', other: '#e6d8bb', corner: '#a8843c' }, tower: true }
+  opus: { w: 7, d: 4, rows: 6, roof: 'front', colors: ['#6b3fa0', '#7f52b5'], walls: { main: '#f1e6cf', other: '#e6d8bb', corner: '#a8843c' }, tower: true },
+  // Not a home, but built the same way: pillars at the front and an open book above the door
+  library: {
+    w: 7, d: 5, rows: 4, roof: 'front', colors: ['#2f7d6b', '#3b9480'], walls: { main: '#e9dfc8', other: '#ddd0b3', corner: '#b59b6a' },
+    extra: [
+      ...[-3.3, -1.3, 1.3, 3.3].map((x) => [[x, 0.3, 3.3], [0.45, 3.2, 0.45], '#f4f1e6']), [[0, 3.5, 3.1], [7.4, 0.4, 1], '#b59b6a'],
+      [[0, 4.1, 3.4], [2.7, 1.5, 0.2], '#8d3f3a'], [[-0.62, 4.2, 3.55], [1.15, 1.3, 0.16], '#fff8e6'], [[0.62, 4.2, 3.55], [1.15, 1.3, 0.16], '#fff8e6'],
+      ...[-0.62, 0.62].flatMap((x) => [0.35, 0.65, 0.95].map((y) => [[x, 4.2 + y, 3.65], [0.8, 0.08, 0.04], '#6b5433']))
+    ]
+  }
 }
 const litWindow = new THREE.MeshBasicMaterial({ color: '#ffd76a' })
 const darkWindow = new THREE.MeshLambertMaterial({ color: '#2b3350' })
@@ -409,14 +418,14 @@ const darkWindow = new THREE.MeshLambertMaterial({ color: '#2b3350' })
 export class Home {
   // The door has the color of the agent's clothes
   constructor(model, doorColor) {
-    const { w, d, rows, roof, colors, walls, tower } = homes[model]
+    const { w, d, rows, roof, colors, walls, tower, extra = [] } = homes[model]
     const top = 0.35 + rows * 0.8
     const bricks = brickParts(w, d, rows, walls)
     const roofParts = roofs[roof](w, d, top, colors, walls)
     const chimney = top + 2.2
     const parts = [
       [[0, 0, 0], [w + 0.8, 0.35, d + 0.8], '#8d8f98'], [[0, 0, d / 2 + 0.75], [1.4, 0.16, 0.7], '#a2a4ad'],
-      ...bricks.filter(([, , color]) => color !== glass), ...roofParts,
+      ...bricks.filter(([, , color]) => color !== glass), ...roofParts, ...extra,
       [[-w / 4, top, -d / 4], [0.7, 2.2, 0.7], '#96543f'],
       [[0, 0.35, d / 2 - 0.1], [1.1, 1.6, 0.3], doorColor], [[0.32, 1, d / 2 + 0.08], [0.14, 0.14, 0.08], '#ffc53d']
     ]

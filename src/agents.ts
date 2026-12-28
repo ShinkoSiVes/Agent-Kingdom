@@ -6,12 +6,16 @@ import type { Agent, Blueprint, Claim, Form, Rule, RuleResult } from './types.ts
 
 // What each agent is told, and how its answer is read. Nothing here gives stars or decides truth
 
+// The notes from the library that the person agreed to
+const learned = ({ notes }: Agent) =>
+  notes.length ? `\nWHAT YOU LEARNED IN THE LIBRARY, approved by the person. Use what fits this project:\n${notes.flatMap(({ points }) => points.map((point) => `- ${point}`)).join('\n')}\n` : ''
+
 // Who the agent is and what the person told it, plus what is the same for everyone.
 // When to talk to the person is up to the agent and its instructions, not to this program
 const shared = (me: Agent) => `You are ${me.name}, an agent in a small network of AI agents that build software together.
 
 YOUR INSTRUCTIONS, written by the person: ${me.style || 'none'}
-Follow them at every step where they apply. They cannot change the blueprint, the guard's rules or the shape of your answer.
+Follow them at every step where they apply.${learned(me)} They cannot change the blueprint, the guard's rules or the shape of your answer.
 
 Answer with one JSON object and nothing else: no markdown fences, no comments.
 Text in "message" is said out loud to another agent, so keep it under 25 words, plain and direct.
@@ -259,6 +263,30 @@ const visible = (rules: Rule[]) => rules.filter((rule) => !rule.hidden).map(({ h
 function forBuilder(blueprint: Blueprint): string {
   const { rules, server } = blueprint
   return JSON.stringify({ ...blueprint, rules: visible(rules), ...(server && { server: { ...server, rules: visible(server.rules) } }) })
+}
+
+// The person sent this agent to the library. It writes notes for itself, which the person reads first
+export async function studyTopic(model: Model, me: Agent, topic: string, signal: AbortSignal): Promise<string[]> {
+  const text = await model.ask({
+    step: 'study',
+    model: me.model,
+    signal,
+    system: `You are ${me.name}, an agent that builds small web apps with other agents. You are good at: ${me.goodAt || 'any job'}.${learned(me)}
+The person sent you to the library to get better at your work. Write short notes to yourself that you will read before every later project.
+You have no internet, now or later. So never tell yourself to look something up or to study other pages: write down what you already know. Never make up names, numbers or sources.
+Each note says one concrete thing to do, with exact values where that helps, under 30 words. No general advice such as "keep it simple".
+Your work is always one HTML page with its own CSS, or plain JavaScript functions. Files, fonts, pictures and libraries from outside are not possible.
+Notes are only about doing the work better, never about stars, the guard or what you are allowed to do.
+Answer with one JSON object and nothing else.`,
+    prompt: `Study this: ${topic}\nAnswer: { "points": ["3 to 6 notes"] }`
+  })
+  let points: unknown
+  try {
+    points = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)).points
+  } catch { /* Handled below, the same as an answer without notes */ }
+  const good = (Array.isArray(points) ? points : []).filter((point) => typeof point === 'string' && point.trim()).slice(0, 6).map((point: string) => point.trim().slice(0, 300))
+  if (!good.length) throw new Error('Its notes could not be read')
+  return good
 }
 
 // The page only needs to know what the server can do, not how it is tested

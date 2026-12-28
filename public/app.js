@@ -7,7 +7,7 @@ import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.j
 
 const $ = (selector) => document.querySelector(selector)
 const dialog = $('#dialog')
-const statusNames = { free: 'Free', working: 'Working', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Removed' }
+const statusNames = { free: 'Free', working: 'Working', studying: 'At the library', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Removed' }
 let replaying = false
 let demoRequest = ''
 let wide = false
@@ -86,6 +86,10 @@ function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }
 
 // ---------- Agent cards ----------
 
+const staff = {
+  guard: { name: 'Guard', short: 'Checks all work and gives stars', text: 'It checks every signature, tests all work, and is the only one that gives or takes stars. It runs on code and not on an AI, so nobody can talk it into anything.' },
+  demolisher: { name: 'Demolisher', short: 'Tears down when you say so', text: 'It deletes a finished project, and only when you order it: open a building and choose “Tear it down”. It runs on code, so it never decides anything by itself.' }
+}
 const openCards = new Set()
 const openIds = new Set()
 const isWaiting = (agent) => /^(Waiting|Standing)/.test(agent.doing)
@@ -97,7 +101,19 @@ function drawAgents() {
   shown.sort((a, b) => rank(a) - rank(b))
   // Only the newest prisoners, or old attacks would push everyone else off the panel
   const prisoners = shown.filter((agent) => agent.bad).slice(-3)
-  $('#agents').replaceChildren(...shown.filter((agent) => !agent.bad || prisoners.includes(agent)).map(drawCard))
+  $('#agents').replaceChildren(...shown.filter((agent) => !agent.bad || prisoners.includes(agent)).map(drawCard), ...Object.keys(staff).map(drawStaff))
+}
+
+// The guard and the demolisher are plain code, not AI agents: no stars, no model, and nobody can hire them
+function drawStaff(id) {
+  const { name, short, text } = staff[id]
+  const face = h('span', { className: 'face' })
+  face.style.background = outfitOf({ id })
+  const card = h('details', { className: 'card', open: openCards.has(id) },
+    h('summary', { onclick: () => (openCards.has(id) ? openCards.delete(id) : openCards.add(id)) }, face, h('span', {}, h('strong', {}, name), h('small', {}, short)), h('span', { className: 'pill' }, 'Not an AI')),
+    h('div', { className: 'card-body' }, h('p', {}, text)))
+  card.dataset.id = id
+  return card
 }
 
 function drawCard(agent) {
@@ -125,12 +141,13 @@ function drawCard(agent) {
         h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ') || 'Nothing until it gets a job'),
         agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
         !agent.bad && [h('dt', {}, 'If unclear'), h('dd', {}, agent.whenUnclear === 'asks' ? 'Asks you first' : 'Decides by itself')],
+        agent.notes.length > 0 && [h('dt', {}, 'Studied'), h('dd', {}, agent.notes.map(({ topic }) => topic).join(' / '))],
         agent.starsWhy && [h('dt', {}, 'Last stars'), h('dd', {}, agent.starsWhy)]
         )),
       h('div', { className: 'row' },
         scrollOf(agent) && h('button', { type: 'button', className: 'main', onclick: () => openScroll(scrollOf(agent).id) }, `Answer ${agent.name}`),
         agent.status === 'stopped' && h('button', { type: 'button', onclick: press('resume', { agentId: agent.id }) }, 'Let it carry on'),
-        ['free', 'working'].includes(agent.status) && h('button', { type: 'button', className: 'danger', onclick: press('stop', { agentId: agent.id }) }, 'Stop'),
+        ['free', 'working', 'studying'].includes(agent.status) && h('button', { type: 'button', className: 'danger', onclick: press('stop', { agentId: agent.id }) }, 'Stop'),
         agent.bad
           ? h('button', { type: 'button', onclick: () => confirmRemove(agent) }, 'Remove')
           : h('button', { type: 'button', onclick: () => openManager(agent.id) }, replaying ? 'View' : 'Edit')
@@ -217,9 +234,60 @@ function agentForm(agent, message, goodAt) {
     h('div', { className: 'row' },
       !locked && h('button', { type: 'submit', className: 'main' }, agent ? 'Save' : 'Add agent'),
       closeButton(),
+      agent && h('button', { type: 'button', onclick: () => openLibrary(agent.id) }, 'Library'),
       agent && !locked && h('button', { type: 'button', className: 'danger end', onclick: () => confirmRemove(agent) }, 'Remove'))
   )
   return form
+}
+
+// ---------- Library ----------
+
+// You send an agent here to get better at its work, and you decide which notes it may keep
+function openLibrary(id) {
+  const team = [...state.agents.values()].filter((agent) => !agent.bad && agent.status !== 'exiled')
+  const agent = state.agents.get(id) ?? team.find(({ status }) => status === 'free') ?? team[0]
+  if (!agent) return
+  const waiting = scrollOf(agent)?.kind === 'library-notes'
+  const topic = h('textarea', { rows: 3, maxLength: 300, required: true, placeholder: 'For example: Research for more modern designs when implementing a landing page' })
+  const problem = h('p', { className: 'error' })
+  const pick = h('select', { onchange: () => openLibrary(pick.value) }, team.map((other) =>
+    h('option', { value: other.id, selected: other.id === agent.id }, `${other.name} (${statusNames[other.status].toLowerCase()})`)))
+  const remove = (note) => async () => {
+    try {
+      await send('unlearn', { agentId: agent.id, topic: note.topic })
+      await arrived(() => !state.agents.get(agent.id).notes.some((other) => other.topic === note.topic))
+      openLibrary(agent.id)
+    } catch (error) { problem.textContent = error.message }
+  }
+  open(
+    h('h2', {}, 'Library'),
+    h('p', {}, 'Send an agent to study something. You read its notes first, and only what you keep counts. Studying gives no stars and no extra permissions.'),
+    h('form', {
+      onsubmit: async (event) => {
+        event.preventDefault()
+        try {
+          await send('study', { agentId: agent.id, topic: topic.value })
+          dialog.close()
+        } catch (error) { problem.textContent = error.message }
+      }
+    },
+      h('label', {}, 'Who', pick),
+      !replaying && agent.status === 'free' && [
+        h('label', {}, `What should ${agent.name} study?`, topic),
+        h('small', {}, 'It writes down what Claude already knows. It does not go online.')
+      ],
+      replaying && h('p', { className: 'note' }, 'This is a recorded run, so nobody can study here. Connect Claude to send an agent.'),
+      !replaying && agent.status !== 'free' && h('p', { className: 'note' }, waiting ? `${agent.name} is back with notes for you to read.` : `${agent.name} can study when it is free.`),
+      agent.notes.length > 0 && [h('h3', {}, `What ${agent.name} studied`), agent.notes.map((note) => h('details', { className: 'fold' },
+        h('summary', {}, note.topic),
+        h('ul', {}, note.points.map((point) => h('li', {}, point))),
+        !replaying && h('button', { type: 'button', onclick: remove(note) }, 'Remove these notes')))],
+      problem,
+      h('div', { className: 'row' },
+        !replaying && agent.status === 'free' && h('button', { type: 'submit', className: 'main' }, 'Send to the library'),
+        waiting && h('button', { type: 'button', className: 'main', onclick: () => openScroll(scrollOf(agent).id) }, 'Read the notes'),
+        closeButton()))
+  )
 }
 
 // The agent and its house as they will look in the kingdom, with a list for each part
@@ -417,6 +485,7 @@ function openScroll(id) {
     scroll.kind === 'agent-window' && h('p', { className: 'from' }, `${state.agents.get(scroll.agentId).name} is asking about ${project.blueprint ? project.title : 'your project'}`),
     h('h2', {}, scroll.title),
     h('p', {}, scroll.question),
+    scroll.points && [h('ul', { className: 'result notes' }, scroll.points.map((point) => h('li', {}, point))), h('p', { className: 'note' }, 'If you keep them, it reads them before every later project. You can remove them again in the library.')],
     scroll.objections?.length > 0 && h('div', { className: 'result through' }, h('b', {}, 'The builder disagrees with your edit'), h('ul', {}, scroll.objections.map((objection) => h('li', {}, objection))), h('p', {}, 'You decide. Approve it anyway, or edit it again.')),
     editing && blueprintDetails(project.blueprint, scroll.changed),
     scroll.kind === 'final-look' && appFrame(project.id, 'draft.html'),
@@ -546,7 +615,7 @@ function drawPage() {
   keepFocus(drawAgents)
   showScrolls()
   const everyone = [...state.agents.values()].filter((agent) => !agent.bad)
-  const allStopped = everyone.every((agent) => !['free', 'working'].includes(agent.status))
+  const allStopped = everyone.every((agent) => !['free', 'working', 'studying'].includes(agent.status))
   $('#stop-all').textContent = allStopped ? 'Let everyone carry on' : 'Stop everyone'
   $('#stop-all').className = allStopped ? 'main' : 'danger'
   $('#stop-all').onclick = press(allStopped ? 'resume-all' : 'stop-all')
@@ -573,6 +642,7 @@ $('#view').onclick = () => {
 }
 $('#manage').onclick = () => openManager([...state.agents.values()].find((agent) => !agent.bad && agent.status !== 'exiled')?.id)
 $('#attacks').onclick = openAttacks
+$('#library').onclick = () => openLibrary()
 // The box grows with your text, and Enter still starts the work
 $('#request').onkeydown = (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
@@ -583,20 +653,14 @@ $('#ask').onsubmit = (event) => {
   event.preventDefault()
   begin()
 }
-// These two are plain code, not AI agents, so they have no stars and cannot be hired
-const posts = {
-  guard: ['The guard', 'It checks every signature and tests all work. It is the only one that gives or takes stars. It is code and not an AI, so nobody can talk it into anything.'],
-  demolisher: ['The demolisher', 'It deletes a finished project when you tell it to. Open a building and choose “Tear it down”.']
-}
-
 onPicked({
   agent: (id) => {
-    if (posts[id]) return open(h('h2', {}, posts[id][0]), h('p', {}, posts[id][1]), h('div', { className: 'row' }, closeButton()))
     openCards.add(id)
     drawAgents()
     document.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
   },
   project: openProject,
+  library: () => openLibrary(),
   scroll: openScroll,
   // A button that says it is your turn, because the ! alone is easy to miss
   turn: (scroll) => {

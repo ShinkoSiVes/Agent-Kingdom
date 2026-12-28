@@ -271,7 +271,7 @@ function clearHome(id) {
 }
 
 // The sign says why a house is dark
-const awayWords = { working: 'at work', stopped: 'stopped', dungeon: 'in the dungeon', exiled: 'gone' }
+const awayWords = { working: 'at work', studying: 'at the library', stopped: 'stopped', dungeon: 'in the dungeon', exiled: 'gone' }
 function showHome(id) {
   const home = homes.get(id)
   const person = people.get(id)
@@ -282,8 +282,35 @@ function showHome(id) {
   home.sign.textContent = away ? `${name} · ${away}` : name
   home.sign.classList.toggle('away', !home.inside)
   if (!person) return
-  person.body.visible = !home.inside
-  person.name.hidden = home.inside
+  const hidden = home.inside || readers.has(id)
+  person.body.visible = !hidden
+  person.name.hidden = hidden
+}
+
+// The library has its lights on while someone is reading in there
+const readers = new Set()
+const library = new Home('library', '#8d3f3a')
+library.group.position.set(places.library.x, 0, places.library.z)
+library.setHome(false)
+scene.add(library.group)
+const librarySign = el('button', 'name building', 'Library')
+librarySign.type = 'button'
+librarySign.onclick = () => onPick.library()
+pin(librarySign, library.group.position, library.height)
+
+async function read(id, instant) {
+  leaveHome(id)
+  await walk(id, { x: places.library.x, z: places.library.z + 2.6 }, instant)
+  if (state.agents.get(id).status !== 'studying') return
+  readers.add(id)
+  library.setHome(true)
+  showHome(id)
+}
+
+function stopReading(id) {
+  if (!readers.delete(id)) return
+  library.setHome(readers.size > 0)
+  showHome(id)
 }
 
 async function goHome(id, instant) {
@@ -489,14 +516,14 @@ async function swingAt(spot, building) {
 // The bad agent throws up a crooked wall, the guard checks it and it falls down
 async function showBadWork(event) {
   const wall = new Building('hut', 0)
-  wall.group.position.set(8, 0, 11.5)
+  wall.group.position.set(5.6, 0, 11)
   wall.group.scale.setScalar(0.6)
   wall.plan.visible = false
   scene.add(wall.group)
   extras.add(wall)
   wall.setWalls('passed')
   wall.roof.visible = false
-  await walk(event.agentId, { x: 8, z: 14.5 })
+  await walk(event.agentId, { x: 5.6, z: 14.5 })
   await wait(700)
   speak('guard', `${event.why}. It said they all passed.`, 'guard')
   wall.setWalls('failed')
@@ -521,6 +548,8 @@ async function setStatus(id, status, instant) {
     leaveHome(id)
     return walk(id, meetingSpot(agent), instant || calm)
   }
+  if (status === 'studying') return void read(id, instant || calm)
+  if (status !== 'stopped') stopReading(id)
   if (status === 'dungeon') {
     leaveHome(id)
     return walk(id, cellOf(id), instant || calm)
@@ -605,7 +634,8 @@ function pickAt(x, y) {
   const targets = [
     ...[...people].filter(([, { body }]) => body.visible).map(([id, { body }]) => ({ object: body, open: () => onPick.agent(id) })),
     ...[...buildings].map(([id, { group }]) => ({ object: group, open: () => onPick.project(id) })),
-    ...[...homes].map(([id, { house }]) => ({ object: house.group, open: () => onPick.agent(id) }))
+    ...[...homes].map(([id, { house }]) => ({ object: house.group, open: () => onPick.agent(id) })),
+    { object: library.group, open: () => onPick.library() }
   ]
   const hits = targets.map(({ object, open }) => ({ open, hit: ray.intersectObject(object)[0] })).filter(({ hit }) => hit)
   hits.sort((a, b) => a.hit.distance - b.hit.distance)[0]?.open()
@@ -655,7 +685,7 @@ renderer.setAnimationLoop((now) => {
   movePeople(seconds, clock.getElapsed())
   for (const building of buildings.values()) building.update(seconds)
   for (const wall of extras) wall.update(seconds)
-  if (!calm) for (const { house } of homes.values()) house.update(seconds)
+  if (!calm) for (const house of [library, ...[...homes.values()].map((home) => home.house)]) house.update(seconds)
   land.update(seconds)
   const ease = calm ? 1 : 1 - Math.exp(-seconds * 4)
   view.x += (view.toX - view.x) * ease

@@ -62,8 +62,19 @@ which one:
 | Claude Opus | A manor with a tower |
 
 A free agent is inside, with the lights on and smoke from the chimney. Whoever you see outside is
-working, and its house is dark. The model never changes an agent's stars or who gets picked. Attackers
+working, and its house is dark, or studying in the library. The model never changes an agent's stars or who gets picked. Attackers
 have no house.
+
+The guard and the demolisher are not AI agents. They run on plain code, so nobody can talk the guard into
+giving stars, and the demolisher only tears down a building when you order it.
+
+## The library
+
+Press **Library** to send a free agent to study something, for example "Research for more modern designs
+when implementing a landing page". It comes back with a few short notes and you read them first. Only what
+you keep is used: the agent then reads those notes before every later project, and you can remove them at
+any time. Only a person can send an agent, and studying gives no stars and no permissions. The agent writes
+down what Claude already knows. It does not go online.
 
 ## What the agents can build
 
@@ -115,6 +126,7 @@ npm run typecheck
 | `src/host.ts` | Runs the server part of a finished app and saves its data |
 | `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
 | `src/zip.ts` | Makes the download |
+| `src/library.ts` | Sends an agent to study, and keeps its notes only if you agree |
 | `src/controls.ts` | STOP, carry on, remove an agent, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
@@ -162,5 +174,6 @@ They found real holes. Each one is fixed and has a test in `test/cheats.test.ts`
   suits a class or a club, not thousands of people.
 - The guard runs the packed app with Node.js. It only reads the Dockerfile and does not run Docker.
 - An agent that loses all its stars could rejoin under a new name and start at 10.
+- Notes from the library can be wrong or out of date, because the agent does not go online. You are the check.
 - Rules only catch what they cover, and owner names are typed in, not proven.
 - Agents pick whoever is good at a job first and then the most trusted, so a newcomer with no strengths listed waits longest.

@@ -142,6 +142,8 @@ dialog small { display: block; font-weight: 400; color: #6b5433; }
 .saved { color: #1f6b38; font-weight: 600; margin-top: 8px; }
 .end { margin-left: auto; }
 dialog iframe { width: 100%; height: 400px; border: 3px solid #7a5a2c; background: #fff; margin-top: 8px; }
+.result.notes { padding-left: 28px; }
+.notes li { margin-bottom: 7px; }
 .pill { font-size: 12px; background: #7a5a2c; color: #fff; padding: 1px 6px; white-space: nowrap; }
 .result { background: #fff8e6; border: 2px solid #a98a58; padding: 9px 11px; margin-top: 10px; }
 .pill.new { background: #1f6b38; }

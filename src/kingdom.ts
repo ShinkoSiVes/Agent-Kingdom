@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Attacks } from './attacks.ts'
 import { Controls } from './controls.ts'
 import { Guard } from './guard.ts'
+import { Library } from './library.ts'
 import { EventLog } from './log.ts'
 import { Registry, type NewAgent } from './registry.ts'
 import { Workshop } from './workshop.ts'
@@ -32,6 +33,7 @@ export function openKingdom(dataFolder: string | null) {
     registry,
     guard,
     controls,
+    library: new Library(log, registry, controls),
     attacks: new Attacks(log, registry, guard),
     workshop: new Workshop(log, registry, guard, controls, at('projects') ?? '')
   }
@@ -54,6 +56,6 @@ function tidyAfterRestart(log: EventLog): void {
     if (agent.doing) log.add({ type: 'agent.task', agentId: agent.id, doing: '', plan: [], why })
     // Scripted attackers have no AI behind them, so they never do real work
     if (agent.bad && agent.status === 'free') log.add({ type: 'agent.status', agentId: agent.id, status: 'stopped', why: 'The attack is over' })
-    if (agent.status === 'working') log.add({ type: 'agent.status', agentId: agent.id, status: 'free', why })
+    if (agent.status === 'working' || agent.status === 'studying') log.add({ type: 'agent.status', agentId: agent.id, status: 'free', why })
   }
 }
