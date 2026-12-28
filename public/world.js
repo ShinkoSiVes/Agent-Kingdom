@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { box, Building, Castle, Home, makeLand, makePerson, makeProp, places } from './models.js'
 import { outfitOf } from './looks.js'
+import { makeSky } from './sky.js'
 import { state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
@@ -14,15 +15,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false })
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.BasicShadowMap
 const scene = new THREE.Scene()
-scene.background = new THREE.Color('#78ad5b')
-scene.add(new THREE.HemisphereLight('#e8f1ff', '#7c8a5a', 2.1))
-const sun = new THREE.DirectionalLight('#fff0cf', 2.4)
-sun.position.set(-22, 40, 26)
-sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
-Object.assign(sun.shadow.camera, { left: -64, right: 64, top: 64, bottom: -64, far: 140 })
-scene.add(sun)
 const land = makeLand(scene)
+makeSky(scene, land)
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300)
 const start = { x: -2, z: 12, height: 40 }
@@ -224,10 +218,12 @@ function aroundHouses(from, to) {
   return [...out, ...(far ? [{ x: lane, z: streetOf(to.z) }, { x: to.x, z: streetOf(to.z) }] : [{ x: lane, z: 18 }])]
 }
 
+// Twelve places in the dungeon, four in a row. The first ones are far apart, so their names can be read
+const cells = [0, 2, 5, 7, 8, 10, 1, 3, 4, 6, 9, 11]
 function cellOf(id) {
   const prisoners = [...state.agents.values()].filter((agent) => agent.status === 'dungeon').map((agent) => agent.id)
-  const place = Math.max(0, prisoners.indexOf(id)) % 12
-  return { x: places.dungeon.x - 3 + (place % 6) * 1.2, z: places.dungeon.z - 1 + Math.floor(place / 6) * 1.8 }
+  const cell = cells[Math.max(0, prisoners.indexOf(id)) % cells.length]
+  return { x: places.dungeon.x - 3 + (cell % 4) * 1.9, z: places.dungeon.z - 1 + Math.floor(cell / 4) * 1.5 }
 }
 
 function siteOf(projectId, job) {

@@ -1,6 +1,6 @@
 #menu { width: min(560px, calc(100vw - 24px)); }
 #menu::backdrop { background: #0b102066; }
-#menu h2 { font-size: 26px; }
+#menu h2 { font: 400 44px/1 "Jacquard 24", var(--title); }
 #menu fieldset { border: 0; margin: 14px 0 0; padding: 0; }
 #menu legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 #menu .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

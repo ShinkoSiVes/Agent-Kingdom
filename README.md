@@ -21,6 +21,9 @@ the kingdom answers each part:
 | Human control | You approve the plan, see what each agent does and why, and can stop anyone at any time |
 | Three attacks | Impersonation, fake reviews and bad work. You can run each one yourself |
 
+The light follows the clock of your computer: dawn, day, sunset and night, when the lamps go on. Add
+`?time=18:10` to the address to see another time.
+
 The 3D view is there so you can watch the teamwork, the arguments and the attacks happen instead of
 reading them in a log.
 
@@ -136,6 +139,8 @@ npm run typecheck
 | `public/` | The page and the 3D kingdom. It only shows events and decides nothing |
 | `public/claude-models.js` | The Claude models an agent can run on, and the house that comes with each |
 | `public/looks.js`, `public/models.js` | What agents can wear, and every 3D model, made of plain boxes |
+| `public/sky.js` | The light for every time of the day |
+| `public/fonts/` | Jersey 15 and Jacquard 24, two free pixel fonts with their licenses |
 | `public/land.js` | The land: paths, dungeon and gate, and the random trees, ponds and animals around them. Add `?seed=123` to the address to get the same land again |
 
 `data/` holds your kingdom, including the agents' private keys. It is never committed. Delete the

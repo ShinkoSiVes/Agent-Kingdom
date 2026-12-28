@@ -390,6 +390,38 @@ function dungeonParts() {
   return parts.map(([[a, y, b], size, color]) => [[x + a, y, z + b], size, color])
 }
 
+// Lamps and torches glow in the dark: a bright box around the flame and a pool of light on the ground
+function makeGlow(parent, flames) {
+  const size = 24
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
+  const ctx = canvas.getContext('2d')
+  for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) {
+    const near = Math.max(0, 1 - Math.hypot(x - size / 2 + 0.5, y - size / 2 + 0.5) / (size / 2))
+    // Four steps of light, so it looks like pixels too
+    ctx.fillStyle = `rgba(255, 176, 84, ${Math.ceil(near * 4) / 4 * near * 0.6})`
+    ctx.fillRect(x, y, 1, 1)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.magFilter = texture.minFilter = THREE.NearestFilter
+  texture.colorSpace = THREE.SRGBColorSpace
+  const pool = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  const flame = new THREE.MeshBasicMaterial({ color: '#ffd98a', transparent: true })
+  const glow = new THREE.Group()
+  for (const { x, y, z, floor = 0.06, wide = 9 } of flames) {
+    const light = new THREE.Mesh(new THREE.PlaneGeometry(wide, wide), pool)
+    light.position.set(x, floor, z)
+    light.rotation.x = -Math.PI / 2
+    const fire = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.44), flame)
+    fire.position.set(x, y, z)
+    glow.add(light, fire)
+  }
+  parent.add(glow)
+  return (amount) => {
+    pool.opacity = flame.opacity = amount
+    glow.visible = amount > 0
+  }
+}
+
 // Builds the whole land. Call update(seconds) for every picture, so the animals move
 export function makeLand(scene) {
   const seed = new URLSearchParams(location.search).get('seed') ?? String(Math.floor(Math.random() * 100000))
@@ -403,10 +435,16 @@ export function makeLand(scene) {
   drawInPieces(land, nature.small, false)
   drawInPieces(land, nature.big, true)
   drawInPieces(land, [...lamps.flatMap(lamp), ...boardParts(), ...gateParts(), ...dungeonParts()], true)
+  const { x, z } = places.dungeon
+  const setLamps = makeGlow(land, [
+    ...lamps.map(([lampX, lampZ]) => ({ x: lampX, y: 1.9, z: lampZ })),
+    ...[11.1, 18.1].map((torchZ) => ({ x: 15.6, y: 2.65, z: torchZ, wide: 7 })),
+    ...[-4.5, 4.5].map((side) => ({ x: x + side, y: 3.95, z: z + 3, floor: 0.3, wide: 8 }))
+  ])
   const herd = addAnimals(land, random, nature)
   scene.add(land)
 
   // Animals stand still for people who asked their computer for less motion
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  return { update: (seconds) => calm.matches || herd.forEach((animal) => moveAnimal(animal, seconds)) }
+  return { setLamps, update: (seconds) => calm.matches || herd.forEach((animal) => moveAnimal(animal, seconds)) }
 }

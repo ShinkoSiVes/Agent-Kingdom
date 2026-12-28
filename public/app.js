@@ -101,7 +101,9 @@ function drawAgents() {
   shown.sort((a, b) => rank(a) - rank(b))
   // Only the newest prisoners, or old attacks would push everyone else off the panel
   const prisoners = shown.filter((agent) => agent.bad).slice(-3)
-  $('#agents').replaceChildren(...shown.filter((agent) => !agent.bad || prisoners.includes(agent)).map(drawCard), ...Object.keys(staff).map(drawStaff))
+  $('#agents').replaceChildren(...shown.filter((agent) => !agent.bad || prisoners.includes(agent)).map(drawCard), ...Object.keys(staff).map(drawStaff),
+    // In the recorded run nothing can change, so this leads to the menu where you connect Claude
+    h('button', { type: 'button', className: 'add', onclick: () => (replaying ? openMenu() : openManager()) }, replaying ? '+ Connect Claude to add agents' : '+ Add an agent'))
 }
 
 // The guard and the demolisher are plain code, not AI agents: no stars, no model, and nobody can hire them
