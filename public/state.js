@@ -32,12 +32,15 @@ export function applyEvent(event) {
 const nameOf = (id) => state.agents.get(id)?.name ?? 'Someone'
 
 // One plain sentence per event, or null when it is too small to mention
+const partWords = { walls: 'code', interior: 'page', server: 'server', package: 'packed app' }
+
 export function describe(event) {
   const project = state.projects.get(event.projectId)
   const who = nameOf(event.agentId ?? event.scroll?.agentId)
   switch (event.type) {
     case 'agent.joined': return { text: `${event.agent.name} joined the kingdom`, tone: '' }
-    case 'agent.status': return state.agents.get(event.agentId).bad && event.status === 'stopped' ? null : {
+    // Lines that only repeat the one next to them are left out. The full record is in the log file
+    case 'agent.status': return ['Joined the project', 'The project is over'].includes(event.why) || state.agents.get(event.agentId).bad && event.status === 'stopped' ? null : {
       working: { text: `${who} started working`, tone: '' },
       free: { text: `${who} is free again`, tone: '' },
       stopped: { text: `${who} was stopped`, tone: 'you' },
@@ -45,7 +48,7 @@ export function describe(event) {
       exiled: { text: `${who} was removed`, tone: 'you' }
     }[event.status]
     case 'job.given': return { text: `${who} got a job: ${jobNames[event.job].toLowerCase()}`, tone: '' }
-    case 'agent.task': return event.doing ? { text: `${who}: ${event.doing}`, tone: '' } : null
+    case 'agent.task': return event.doing && !/^(Waiting|Standing)/.test(event.doing) ? { text: `${who}: ${event.doing}`, tone: '' } : null
     case 'agent.edited': return { text: `You edited ${who}`, tone: 'you' }
     case 'agent.said': return { text: `${who}${event.toId ? ` to ${nameOf(event.toId)}` : ''}: “${event.text}”`, tone: '' }
     case 'stars.changed': return { text: `${who} ${event.delta > 0 ? 'gained' : 'lost'} ${Math.abs(event.delta)} stars, now ${event.stars}`, tone: event.delta > 0 ? 'good' : 'trouble' }
@@ -66,8 +69,8 @@ export function describe(event) {
       cancelled: { text: 'The project was cancelled', tone: 'trouble' },
       demolished: { text: `${project?.title ?? 'A building'} was torn down`, tone: 'you' }
     }[event.status] ?? null
-    case 'part.state': return event.state === 'working' ? null : { text: `The ${event.part} ${event.state === 'passed' ? (event.part === 'walls' ? 'stand' : 'is done') : 'failed'}`, tone: event.state === 'passed' ? 'good' : 'trouble' }
-    case 'part.checked': return { text: `The guard checked ${who}'s work`, tone: event.results.every((r) => r.passed) ? 'good' : 'trouble' }
+    case 'part.state': return event.part === 'foundation' && event.state === 'passed' ? { text: 'The foundation is done', tone: 'good' } : null
+    case 'part.checked': return { text: `The guard ${event.results.every((r) => r.passed) ? 'passed' : 'failed'} ${who}'s ${partWords[event.part] ?? 'work'}`, tone: event.results.every((r) => r.passed) ? 'good' : 'trouble' }
     case 'scroll.opened': return { text: `${who} needs a decision from you`, tone: 'you' }
     case 'scroll.answered': return { text: 'The scroll was answered', tone: 'you' }
     case 'attack.started': return { text: `${who} started an attack`, tone: 'trouble' }

@@ -87,11 +87,13 @@ function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }
 // ---------- Agent cards ----------
 
 const openCards = new Set()
+const openIds = new Set()
+const isWaiting = (agent) => /^(Waiting|Standing)/.test(agent.doing)
 
 function drawAgents() {
   const shown = [...state.agents.values()].filter((agent) => agent.status !== 'exiled' && (!agent.bad || agent.status === 'dungeon' || agent.skills.length && agent.status === 'free'))
   // Whoever is busy comes first, then those standing by, then the rest
-  const rank = (agent) => (agent.doing && !/^(Waiting|Standing)/.test(agent.doing) ? 0 : agent.doing ? 1 : 2) + (agent.bad ? 3 : 0)
+  const rank = (agent) => (agent.doing && !isWaiting(agent) ? 0 : agent.doing ? 1 : 2) + (agent.bad ? 3 : 0)
   shown.sort((a, b) => rank(a) - rank(b))
   // Only the newest prisoners, or old attacks would push everyone else off the panel
   const prisoners = shown.filter((agent) => agent.bad).slice(-3)
@@ -99,21 +101,24 @@ function drawAgents() {
 }
 
 function drawCard(agent) {
-  const working = Boolean(agent.doing)
-  const card = h('details', { className: `card${working ? ' working' : ''}${agent.bad ? ' bad' : ''}`, open: working || openCards.has(agent.id) })
+  // Only an agent that is busy right now, or needs you, opens its card by itself
+  const busy = Boolean(agent.doing) && (!isWaiting(agent) || Boolean(scrollOf(agent)))
+  const card = h('details', { className: `card${busy ? ' working' : ''}${agent.bad ? ' bad' : ''}`, open: busy || openCards.has(agent.id) })
   card.dataset.id = agent.id
   const face = h('span', { className: 'face' })
   face.style.background = outfitOf(agent)
   card.append(
     h('summary', { onclick: () => (openCards.has(agent.id) ? openCards.delete(agent.id) : openCards.add(agent.id)) },
       face,
-      h('span', {}, h('strong', {}, agent.name), h('small', {}, `${agent.job ? jobNames[agent.job] : agent.goodAt || 'Any job'} · ${statusNames[agent.status]}`)),
+      h('span', {}, h('strong', {}, agent.name), h('small', {}, agent.doing && !busy ? agent.doing : `${agent.job ? jobNames[agent.job] : agent.goodAt || 'Any job'} · ${statusNames[agent.status]}`)),
       h('span', { className: 'stars', title: 'Trust. Only the guard gives or takes stars, for work it tested or a plan you approved' }, `★ ${agent.stars}`)
     ),
     h('div', { className: 'card-body' },
       agent.doing && h('div', { className: 'now' }, h('b', {}, agent.doing), h('small', {}, agent.doingWhy)),
       agent.plan?.length > 0 && h('div', {}, h('small', {}, 'Its plan'), h('ol', { className: 'plan' }, agent.plan.map((step) => h('li', {}, step)))),
-      h('dl', {},
+      h('details', { className: 'id-card', open: !busy || openIds.has(agent.id) },
+        h('summary', { onclick: () => (openIds.has(agent.id) ? openIds.delete(agent.id) : openIds.add(agent.id)) }, 'ID card'),
+        h('dl', {},
         h('dt', {}, 'Owner'), h('dd', {}, agent.owner),
         !agent.bad && [h('dt', {}, 'Runs on'), h('dd', {}, modelName(agent.model))],
         h('dt', {}, 'Good at'), h('dd', {}, agent.goodAt || 'Nothing special, takes any job'),
@@ -121,7 +126,7 @@ function drawCard(agent) {
         agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
         !agent.bad && [h('dt', {}, 'If unclear'), h('dd', {}, agent.whenUnclear === 'asks' ? 'Asks you first' : 'Decides by itself')],
         agent.starsWhy && [h('dt', {}, 'Last stars'), h('dd', {}, agent.starsWhy)]
-      ),
+        )),
       h('div', { className: 'row' },
         scrollOf(agent) && h('button', { type: 'button', className: 'main', onclick: () => openScroll(scrollOf(agent).id) }, `Answer ${agent.name}`),
         agent.status === 'stopped' && h('button', { type: 'button', onclick: press('resume', { agentId: agent.id }) }, 'Let it carry on'),
@@ -307,24 +312,24 @@ function appFrame(projectId, page = 'index.html') {
 // `changed` lists the parts that differ from the version you saw before
 function blueprintDetails({ functions, rules, pageElements, server }, changed = []) {
   const mark = (part) => changed.includes(part) && h('span', { className: 'pill new' }, 'Changed')
+  // Long lists stay folded, unless something in them changed since you last looked
+  const fold = (title, kinds, ...content) => h('details', { className: 'fold', open: changed.some((part) => kinds.includes(part.split(':')[0])) }, h('summary', {}, title), content)
   const gone = (kind, what) => changed.includes(`${kind}:removed`) && h('p', {}, h('span', { className: 'pill new' }, `${what} removed`))
   return [
     ['title', 'summary'].some((part) => changed.includes(part)) && h('p', {}, h('span', { className: 'pill new' }, 'Title or summary changed')),
-    h('h3', {}, 'What the code does'),
-    h('ul', {}, functions.map((fn) => h('li', {}, h('b', {}, fn.name), `: ${fn.does} `, mark(`function:${fn.name}`)))),
     h('h3', {}, 'Rules the guard will test'),
-    h('ul', {}, rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden from the builder'), ' ', mark(`rule:${rule.id}`)))),
+    [...rules, ...(server?.rules ?? [])].some((rule) => rule.hidden) && h('p', { className: 'note' }, 'The builder does not see the hidden ones, so it cannot write code just to pass them.'),
+    h('ul', {}, rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden'), ' ', mark(`rule:${rule.id}`)))),
     gone('rule', 'A rule was'),
     server && [
-      h('h3', {}, 'What the server does'),
-      h('ul', {}, server.actions.map((action) => h('li', {}, h('b', {}, action.name), `: ${action.does} `, mark(`action:${action.name}`)))),
-      h('h3', {}, 'Rules the guard will test on the server'),
-      h('ul', {}, server.rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden from the builder'), ' ', mark(`rule:${rule.id}`)))),
+      h('h3', {}, 'Rules for the server'),
+      h('ul', {}, server.rules.map((rule) => h('li', {}, `${rule.text} `, rule.hidden && h('span', { className: 'pill' }, 'Hidden'), ' ', mark(`rule:${rule.id}`)))),
       gone('action', 'A server action was')
     ],
-    h('h3', {}, 'What the page shows'),
-    h('ul', {}, pageElements.map((element) => h('li', {}, `${element.purpose} `, mark(`element:${element.id}`)))),
-    gone('element', 'A page element was')
+    gone('element', 'A page element was'),
+    fold('How the code works', ['function'], h('ul', {}, functions.map((fn) => h('li', {}, h('b', {}, fn.name), `: ${fn.does} `, mark(`function:${fn.name}`))))),
+    server && fold('How the server works', ['action'], h('ul', {}, server.actions.map((action) => h('li', {}, h('b', {}, action.name), `: ${action.does} `, mark(`action:${action.name}`))))),
+    fold('What the page shows', ['element'], h('ul', {}, pageElements.map((element) => h('li', {}, `${element.purpose} `, mark(`element:${element.id}`)))))
   ]
 }
 
@@ -464,7 +469,7 @@ function openProject(id) {
     h('h3', {}, 'Who built it'),
     h('ul', {}, Object.entries(project.parts).map(([part, { agentId, state: partState }]) =>
       h('li', {}, `${partNames[part]}: ${agentId ? state.agents.get(agentId).name : 'nobody yet'}, ${partState}`))),
-    checks.length > 0 && [h('h3', {}, 'What the guard checked'), h('ul', {}, checks.map((check) => h('li', {}, `${check.passed ? 'Passed' : 'Failed'}: ${check.text}`)))],
+    checks.length > 0 && h('details', { className: 'fold', open: checks.some((check) => !check.passed) }, h('summary', {}, `The guard's checks: ${checks.filter((check) => check.passed).length} of ${checks.length} passed`), h('ul', {}, checks.map((check) => h('li', {}, `${check.passed ? 'Passed' : 'Failed'}: ${check.text}`)))),
     h('div', { className: 'row' }, closeButton(), project.status === 'done' && h('button', { type: 'button', className: 'danger', onclick: () => confirmDemolish(project) }, 'Tear it down'))
   )
 }
@@ -523,20 +528,14 @@ function reportCard(report) {
 
 // ---------- Page ----------
 
-function drawTeam() {
-  const team = [...state.agents.values()].filter((agent) => !agent.bad && !['exiled', 'dungeon'].includes(agent.status))
-  $('#team').replaceChildren(...team.map((agent) => h('button', { type: 'button', onclick: () => openManager(agent.id), title: agent.style },
-    `${replaying ? 'View' : 'Edit'} ${agent.name}`)))
-}
-
 // The cards are drawn again after every event, so the keyboard goes back to where it was
 function keepFocus(draw) {
   const active = document.activeElement
-  const box = active.closest('.card, #team')
+  const box = active.closest('.card')
   const label = active.textContent
   draw()
   if (!box) return
-  const again = box.id ? box : document.querySelector(`.card[data-id="${box.dataset.id}"]`)
+  const again = document.querySelector(`.card[data-id="${box.dataset.id}"]`)
   // Only the very same button gets it back, never the one that took its place
   const same = active.matches('button') && [...(again?.querySelectorAll('button') ?? [])].find((button) => button.textContent === label)
   const target = same || again?.querySelector('summary')
@@ -544,7 +543,7 @@ function keepFocus(draw) {
 }
 
 function drawPage() {
-  keepFocus(() => { drawAgents(); drawTeam() })
+  keepFocus(drawAgents)
   showScrolls()
   const everyone = [...state.agents.values()].filter((agent) => !agent.bad)
   const allStopped = everyone.every((agent) => !['free', 'working'].includes(agent.status))
@@ -574,6 +573,12 @@ $('#view').onclick = () => {
 }
 $('#manage').onclick = () => openManager([...state.agents.values()].find((agent) => !agent.bad && agent.status !== 'exiled')?.id)
 $('#attacks').onclick = openAttacks
+// The box grows with your text, and Enter still starts the work
+$('#request').onkeydown = (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  if (!$('#ask [type=submit]').disabled) $('#ask').requestSubmit()
+}
 $('#ask').onsubmit = (event) => {
   event.preventDefault()
   begin()
