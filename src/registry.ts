@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { usualModel } from '../public/claude-models.js'
 import { makeKeys, signMessage, type Envelope } from './identity.ts'
 import { jobs, jobsThatFit } from './jobs.ts'
 import type { EventLog } from './log.ts'
 import { settings } from './settings.ts'
-import type { Agent, Job, Look, WhenUnclear } from './types.ts'
+import type { Agent, ClaudeModelId, Job, Look, WhenUnclear } from './types.ts'
 
 export interface NewAgent {
   name: string
@@ -14,6 +15,7 @@ export interface NewAgent {
   style?: string
   whenUnclear?: WhenUnclear
   look?: Look
+  model?: ClaudeModelId
 }
 
 // Keeps the ID cards and finds agents by what they can do
@@ -62,6 +64,7 @@ export class Registry {
       style: card.style ?? '',
       whenUnclear: card.whenUnclear ?? 'decides',
       ...(card.look && { look: card.look }),
+      model: card.model ?? usualModel,
       doing: '',
       plan: []
     }
@@ -72,9 +75,9 @@ export class Registry {
   }
 
   // Changes how an agent works, never its stars or permissions. A busy agent follows it from its next step
-  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt, look = this.get(agentId).look): void {
+  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt, look = this.get(agentId).look, model = this.get(agentId).model): void {
     if (this.get(agentId).status === 'exiled') throw new Error('An exiled agent cannot be edited')
-    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), ...(look && { look }), why: 'You changed how it works' })
+    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), ...(look && { look }), model, why: 'You changed how it works' })
   }
 
   // Signs with the agent's own key. `from` can be faked, the key cannot

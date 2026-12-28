@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
+import { isClaudeModel, usualModel } from '../public/claude-models.js'
 import { isLook } from '../public/looks.js'
 import { attackNames, type AttackName } from './attacks.ts'
 import { AppHost } from './host.ts'
@@ -9,9 +10,10 @@ import { openKingdom } from './kingdom.ts'
 import { appFiles } from './pack.ts'
 import { RecordingModel, ReplayModel, type Model } from './model.ts'
 import { Connection } from './providers.ts'
+import type { NewAgent } from './registry.ts'
 import { checkRequest } from './scout.ts'
 import { settings } from './settings.ts'
-import type { Job, Look, WhenUnclear } from './types.ts'
+import type { ClaudeModelId, Job, Look, WhenUnclear } from './types.ts'
 import { zip } from './zip.ts'
 
 const root = join(import.meta.dirname, '..')
@@ -53,15 +55,12 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     if (provider === 'recording') {
       connection.forget()
       replaying = true
+      welcomeRecorded()
       return pages.forEach(sendConnection)
     }
     await connection.connect(String(provider), typeof key === 'string' ? key : '')
     replaying = false
     pages.forEach(sendConnection)
-  },
-  choose: ({ model }) => {
-    onlyBetweenProjects()
-    connection.choose(String(model))
   },
   forget: () => {
     onlyBetweenProjects()
@@ -86,13 +85,13 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     }
   },
   project: ({ request, needs }) => {
-    const wanted = replaying ? new ReplayModel(recordingFile).request : text(request, 'project', 400)
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
-    const extra = replaying || !Array.isArray(needs) ? [] : (['backend', 'deploy'] as Job[]).filter((job) => needs.includes(job))
-    workshop.needAgents(3 + extra.length)
-    const model: Model = replaying ? new ReplayModel(recordingFile) : new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), wanted)
+    const replay = replaying ? new ReplayModel(recordingFile) : null
+    const about = replay?.about ?? { request: text(request, 'project', 400), needs: extraJobs(needs), agents: everyone() }
+    workshop.needAgents(3 + about.needs.length)
+    const model: Model = replay ?? new RecordingModel(connection.open(), join(dataFolder, 'last-run.json'), about)
     projectRunning = true
-    workshop.run(wanted, model, extra).finally(() => (projectRunning = false))
+    workshop.run(about.request, model, about.needs).finally(() => (projectRunning = false))
   },
   change: ({ projectId, wish }) => {
     if (replaying) throw new BadRequest('Changes need live agents, and this is a recorded run')
@@ -114,13 +113,13 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   'resume-all': () => controls.resumeAll(),
   demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
-  edit: ({ agentId, goodAt, style, whenUnclear, look }) => {
+  edit: ({ agentId, goodAt, style, whenUnclear, look, model }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
-    registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look))
+    registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look), chosenModel(model))
   },
-  recruit: ({ name, owner, goodAt, style, whenUnclear, look }) => {
+  recruit: ({ name, owner, goodAt, style, whenUnclear, look, model }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }
-    return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look) }, 'You added it').id
+    return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look), model: chosenModel(model) ?? usualModel }, 'You added it').id
   },
   attack: async ({ name }) => {
     if (!attackNames.includes(name as AttackName)) throw new BadRequest('Unknown attack')
@@ -128,9 +127,30 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   }
 }
 
+// Jobs on top of the usual three
+const extraJobs = (needs: unknown): Job[] => (Array.isArray(needs) ? (['backend', 'deploy'] as Job[]).filter((job) => needs.includes(job)) : [])
+
+// Everyone who could work on a project, saved with a recording
+const everyone = (): NewAgent[] =>
+  [...log.state.agents.values()].filter(({ bad, status }) => !bad && status === 'free')
+    .map(({ name, owner, goodAt, style, whenUnclear, look, model }) => ({ name, owner, goodAt, style, whenUnclear, model, ...(look && { look }) }))
+
+// The recorded run may need agents that this kingdom does not have yet
+function welcomeRecorded(): void {
+  for (const card of new ReplayModel(recordingFile).about.agents) {
+    if (!registry.byName(card.name)) registry.join(card, 'It took part in the recorded run')
+  }
+}
+
 const unclearSetting = (value: unknown): WhenUnclear => (value === 'asks' ? 'asks' : 'decides')
 const instructions = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'instructions', 600) : '')
 const strengths = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'things it is good at', 80) : '')
+
+function chosenModel(model: unknown): ClaudeModelId | undefined {
+  if (model === undefined) return undefined
+  if (!isClaudeModel(model)) throw new BadRequest('Pick the model from the list')
+  return model as ClaudeModelId
+}
 
 function chosenLook(look: unknown): Look | undefined {
   if (look === undefined) return undefined
@@ -223,7 +243,7 @@ async function download(res: ServerResponse, id: string): Promise<void> {
 // Sends the whole history first, then every new event as it happens
 function stream(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-  const demoRequest = existsSync(recordingFile) ? new ReplayModel(recordingFile).request : ''
+  const demoRequest = existsSync(recordingFile) ? new ReplayModel(recordingFile).about.request : ''
   res.write(`event: hello\ndata: ${JSON.stringify({ demoRequest, events: log.events })}\n\n`)
   const stopListening = log.listen((event) => res.write(`data: ${JSON.stringify(event)}\n\n`))
   pages.add(res)
@@ -254,6 +274,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
 }
 
+if (startsInReplay) welcomeRecorded()
 server.listen(port, '127.0.0.1', () => {
   console.log(`Agent Kingdom is open at http://localhost:${port} (${startsInReplay ? 'replay' : 'live'})`)
 })

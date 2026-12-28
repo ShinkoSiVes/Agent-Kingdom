@@ -394,6 +394,73 @@ export class Castle {
   }
 }
 
+// ---------- Homes ----------
+
+// An agent's Claude model decides which of these it lives in, so the model can be seen from far away
+const homes = {
+  haiku: { w: 5, d: 4, rows: 3, roof: 'long', colors: ['#a9803f', '#bd9450'], walls: { main: '#a8713f', other: '#99643a', corner: '#6b4526' } },
+  sonnet: { w: 5, d: 4, rows: 6, roof: 'long', colors: ['#3f5f9e', '#5074b5'], walls: { main: '#c3c6cf', other: '#b1b5c0', corner: '#7f8494' } },
+  opus: { w: 7, d: 4, rows: 6, roof: 'front', colors: ['#6b3fa0', '#7f52b5'], walls: { main: '#f1e6cf', other: '#e6d8bb', corner: '#a8843c' }, tower: true }
+}
+const litWindow = new THREE.MeshBasicMaterial({ color: '#ffd76a' })
+const darkWindow = new THREE.MeshLambertMaterial({ color: '#2b3350' })
+
+export class Home {
+  // The door has the color of the agent's clothes
+  constructor(model, doorColor) {
+    const { w, d, rows, roof, colors, walls, tower } = homes[model]
+    const top = 0.35 + rows * 0.8
+    const bricks = brickParts(w, d, rows, walls)
+    const roofParts = roofs[roof](w, d, top, colors, walls)
+    const chimney = top + 2.2
+    const parts = [
+      [[0, 0, 0], [w + 0.8, 0.35, d + 0.8], '#8d8f98'], [[0, 0, d / 2 + 0.75], [1.4, 0.16, 0.7], '#a2a4ad'],
+      ...bricks.filter(([, , color]) => color !== glass), ...roofParts,
+      [[-w / 4, top, -d / 4], [0.7, 2.2, 0.7], '#96543f'],
+      [[0, 0.35, d / 2 - 0.1], [1.1, 1.6, 0.3], doorColor], [[0.32, 1, d / 2 + 0.08], [0.14, 0.14, 0.08], '#ffc53d']
+    ]
+    const windows = bricks.filter(([, , color]) => color === glass)
+    if (tower) {
+      const beside = (list) => list.map(([[x, y, z], size, color]) => [[x + w / 2 + 1.3, y, z + 0.4], size, color])
+      const towerBricks = brickParts(3, 3, 12, walls)
+      parts.push(...beside(towerBricks.filter(([, , color]) => color !== glass)), ...beside(roofs.pointed(3, 3, 9.95, colors)), ...beside([[[0, 0.35, 1.3], [1, 1.6, 0.4], walls.main]]))
+      windows.push(...beside(towerBricks.filter(([, , color]) => color === glass)))
+    }
+    this.group = freeWhenRemoved(new THREE.Group())
+    this.group.scale.setScalar(0.62)
+    draw(this.group, parts)
+    // Windows are drawn white, so their material alone decides whether the light is on
+    this.windows = draw(this.group, windows.map(([position, size]) => [position, size, '#ffffff']))
+    this.smoke = [0, 1, 2].map(() => box(this.group, [-w / 4, chimney, -d / 4], [0.5, 0.5, 0.5], '#e9ebf0'))
+    this.chimney = chimney
+    this.height = (tower ? 11.8 : top + 2.6) * 0.62
+    this.falling = false
+    this.time = 0
+    this.setHome(true)
+  }
+
+  // Light and smoke mean the agent is inside
+  setHome(inside) {
+    this.windows.material = inside ? litWindow : darkWindow
+    for (const puff of this.smoke) puff.visible = inside
+  }
+
+  tearDown() {
+    this.falling = true
+    this.setHome(false)
+  }
+
+  update(seconds) {
+    if (this.falling) this.group.scale.y = Math.max(0.01, this.group.scale.y - seconds * 0.7)
+    this.time += seconds
+    this.smoke.forEach((puff, i) => {
+      const age = (this.time * 0.35 + i / 3) % 1
+      puff.position.y = this.chimney + 0.3 + age * 2.4
+      puff.scale.setScalar(0.35 + age * 0.4)
+    })
+  }
+}
+
 // ---------- The land ----------
 
 export const places = {

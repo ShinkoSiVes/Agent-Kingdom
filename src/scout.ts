@@ -1,4 +1,5 @@
 import { jobs } from './jobs.ts'
+import { usualModel } from '../public/claude-models.js'
 import type { Model } from './model.ts'
 import type { Job } from './types.ts'
 
@@ -35,7 +36,7 @@ Every app needs plan, code and front-end. Add backend only if data must be saved
 
 export async function checkRequest(model: Model, request: string, helpers: Helper[], signal: AbortSignal): Promise<Check> {
   const free = helpers.map(({ id, name, goodAt }) => ({ id, name, goodAt }))
-  const text = await model.ask({ step: 'check-request', signal, system, prompt: `Agents: ${JSON.stringify(free)}\nRequest: ${JSON.stringify(request)}` })
+  const text = await model.ask({ step: 'check-request', model: usualModel, signal, system, prompt: `Agents: ${JSON.stringify(free)}\nRequest: ${JSON.stringify(request)}` })
   return readCheck(text, helpers)
 }
 

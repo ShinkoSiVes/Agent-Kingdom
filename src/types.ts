@@ -11,6 +11,8 @@ export interface Part {
 export type WhenUnclear = 'asks' | 'decides'
 export type AgentStatus = 'free' | 'working' | 'stopped' | 'dungeon' | 'exiled'
 
+export type ClaudeModelId = 'haiku' | 'sonnet' | 'opus'
+
 // What an agent wears in the kingdom. The choices are in public/looks.js
 export interface Look {
   outfit: string
@@ -39,6 +41,8 @@ export interface Agent {
   style: string
   whenUnclear: WhenUnclear
   look?: Look
+  // The Claude model it runs on. The house it lives in shows which one
+  model: ClaudeModelId
   // What it is doing right now, and the steps it told us it will take
   doing: string
   plan: string[]
@@ -145,7 +149,7 @@ export interface Review {
 export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'agent.joined'; agent: Agent }
   | { type: 'agent.status'; agentId: string; status: AgentStatus }
-  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look }
+  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look; model?: ClaudeModelId }
   | { type: 'job.given'; projectId: string; agentId: string; job: Job; allowedTo: string[] }
   | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
   | { type: 'agent.said'; agentId: string; toId: string | null; text: string; projectId: string | null }

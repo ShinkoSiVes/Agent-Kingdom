@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { box, Building, Castle, makeLand, makePerson, makeProp, places } from './models.js'
+import { box, Building, Castle, Home, makeLand, makePerson, makeProp, places } from './models.js'
+import { outfitOf } from './looks.js'
 import { state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
@@ -24,10 +25,13 @@ scene.add(sun)
 makeLand(scene)
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300)
-const view = { x: 0, z: 8, height: 26, toX: 0, toZ: 8, toHeight: 26 }
+const start = { x: -1.5, z: 12, height: 33 }
+const view = { ...start, toX: start.x, toZ: start.z, toHeight: start.height }
 const people = new Map()
 const buildings = new Map()
 const plots = new Map()
+// Every agent has its own house, except attackers
+const homes = new Map()
 // Two lines of events, so an attack plays at once and does not wait for a building in progress
 const lines = { build: [], attack: [] }
 const busy = new Set()
@@ -78,11 +82,12 @@ function addPerson(agent, spot) {
   const { body, legs } = makePerson(agent)
   body.position.set(spot.x, 0, spot.z)
   scene.add(body)
-  const person = { agent, body, legs, goal: null, arrive: null, clean: [] }
+  const person = { agent, body, legs, stops: [], goal: null, arrive: null, clean: [] }
   const name = el('button', `name${agent.bad ? ' bad' : ''}`, agent.name)
   name.type = 'button'
   name.onclick = () => onPick.agent(agent.id)
   person.clean.push(pin(name, body.position, 2.35))
+  person.name = name
   people.set(agent.id, person)
   return person
 }
@@ -131,7 +136,8 @@ function walk(id, spot, instant = calm) {
     return Promise.resolve()
   }
   return new Promise((resolve) => {
-    person.goal = spot
+    person.stops = [...aroundHouses(person.body.position, spot), spot]
+    person.goal = person.stops.shift()
     person.arrive = () => { person.goal = person.arrive = null; resolve() }
   })
 }
@@ -152,7 +158,8 @@ function movePeople(seconds, time) {
     if (left <= step) {
       body.position.x = goal.x
       body.position.z = goal.z
-      person.arrive()
+      if (person.stops.length) person.goal = person.stops.shift()
+      else person.arrive()
     } else {
       body.position.x += dx / left * step
       body.position.z += dz / left * step
@@ -183,13 +190,28 @@ function floatText(id, text, className) {
 
 // ---------- Where everyone stands ----------
 
-function homeOf(agent) {
+// Where the picked agents meet when a project starts
+function meetingSpot(agent) {
   const settled = [...state.agents.values()].filter((other) => !other.bad)
   const place = settled.findIndex((other) => other.id === agent.id)
   // Fixed spots on a ring, so nobody has to move over when someone joins
   const angle = place * 1.05 + 0.2
   const ring = 3.8 - Math.floor(place / 6) * 1.9
   return { x: places.plaza.x + Math.cos(angle) * ring, z: places.plaza.z + 0.6 + Math.sin(angle) * ring * 0.8 }
+}
+
+// The houses stand in rows of three south-west of the plaza. Each row has its own street, and a lane joins them
+const streetOf = (z) => 25 + Math.max(0, Math.floor((z - 18.5) / 8)) * 8
+const amongHouses = ({ x, z }) => x < 3 && z > 19.5
+
+// The way along the streets, so nobody walks through a house
+function aroundHouses(from, to) {
+  const near = amongHouses(from)
+  const far = amongHouses(to)
+  if (!near && !far) return []
+  const lane = 1.5
+  const out = near ? [{ x: from.x, z: streetOf(from.z) }, { x: lane, z: streetOf(from.z) }] : [{ x: lane, z: 18 }]
+  return [...out, ...(far ? [{ x: lane, z: streetOf(to.z) }, { x: to.x, z: streetOf(to.z) }] : [{ x: lane, z: 18 }])]
 }
 
 function cellOf(id) {
@@ -207,6 +229,69 @@ function siteOf(projectId, job) {
   if (job === 'deploy') return { x: plot.x + 3.4, z: plot.z + depth / 2 + 1.6 }
   if (job === 'backend') return { x: plot.x - 4, z: plot.z + depth / 2 + 1.6 }
   return { x: plot.x, z: plot.z + depth / 2 + 2 }
+}
+
+// ---------- Homes ----------
+
+// Builds the house of an agent, or builds it again when its Claude model or clothes change
+function settle(agent) {
+  const taken = new Set([...homes.values()].map((home) => home.number))
+  let number = homes.get(agent.id)?.number ?? 0
+  if (!homes.has(agent.id)) while (taken.has(number)) number++
+  const inside = homes.get(agent.id)?.inside ?? true
+  clearHome(agent.id)
+  const house = new Home(agent.model, outfitOf(agent))
+  const spot = { x: -3.4 - (number % 3) * 6.6, z: 21.4 + Math.floor(number / 3) * 8 }
+  house.group.position.set(spot.x, 0, spot.z)
+  scene.add(house.group)
+  const sign = el('button', 'name home', agent.name)
+  sign.type = 'button'
+  sign.onclick = () => onPick.agent(agent.id)
+  const door = { x: spot.x, z: spot.z + 2.2 }
+  homes.set(agent.id, { number, house, sign, spot, door, inside, unpin: pin(sign, house.group.position, house.height) })
+  showHome(agent.id)
+}
+
+function clearHome(id) {
+  const home = homes.get(id)
+  if (!home) return
+  scene.remove(home.house.group)
+  home.unpin()
+  homes.delete(id)
+}
+
+// The sign says why a house is dark
+const awayWords = { working: 'at work', stopped: 'stopped', dungeon: 'in the dungeon', exiled: 'gone' }
+function showHome(id) {
+  const home = homes.get(id)
+  const person = people.get(id)
+  if (!home) return
+  const { name, status } = state.agents.get(id)
+  const away = awayWords[status]
+  home.house.setHome(home.inside && status !== 'stopped')
+  home.sign.textContent = away ? `${name} · ${away}` : name
+  home.sign.classList.toggle('away', !home.inside)
+  if (!person) return
+  person.body.visible = !home.inside
+  person.name.hidden = home.inside
+}
+
+async function goHome(id, instant) {
+  const home = homes.get(id)
+  if (!home) return
+  const person = people.get(id)
+  await walk(id, home.door, instant)
+  // Something else may have come up on the way
+  if (state.agents.get(id).status !== 'free' || Math.hypot(person.body.position.x - home.door.x, person.body.position.z - home.door.z) > 0.1) return
+  home.inside = true
+  showHome(id)
+}
+
+function leaveHome(id) {
+  const home = homes.get(id)
+  if (!home) return
+  home.inside = false
+  showHome(id)
 }
 
 // ---------- Buildings ----------
@@ -269,8 +354,12 @@ async function show(event, instant) {
     case 'agent.joined': {
       // Bad agents walk in from outside. Extra accounts pop up next to the one that made them
       const puppet = event.agent.bad && !event.agent.skills.length
-      const start = puppet ? { x: places.plaza.x - 3 + (people.size % 5) * 1.5, z: places.plaza.z + 4.4 } : event.agent.bad ? places.outside : homeOf(event.agent)
+      const start = puppet ? { x: places.plaza.x - 3 + (people.size % 5) * 1.5, z: places.plaza.z + 4.4 } : event.agent.bad ? places.outside : places.plaza
       addPerson(event.agent, start)
+      if (!event.agent.bad) {
+        settle(state.agents.get(event.agent.id))
+        await walk(event.agent.id, homes.get(event.agent.id).door, true)
+      }
       if (event.agent.bad && !puppet && !instant) {
         lookAt(-1, 13, 32)
         await walk(event.agent.id, { x: 9, z: 15 })
@@ -279,7 +368,10 @@ async function show(event, instant) {
       return
     }
     case 'agent.status': return setStatus(event.agentId, event.status, instant)
-    case 'agent.edited': return event.look && dress(event.agentId)
+    case 'agent.edited':
+      if (event.look) dress(event.agentId)
+      if (homes.has(event.agentId)) settle(agent)
+      return
     case 'job.given': return hold(event.agentId, event.job)
     case 'agent.said': {
       if (instant) return
@@ -365,7 +457,11 @@ async function tearDown(projectId) {
   const building = buildings.get(projectId)
   if (!building) return
   focus(projectId)
-  await walk('demolisher', { x: plot.x, z: plot.z + building.depth / 2 + 1.6 })
+  await swingAt({ x: plot.x, z: plot.z + building.depth / 2 + 1.6 }, building)
+}
+
+async function swingAt(spot, building) {
+  await walk('demolisher', spot)
   const { body } = people.get('demolisher')
   body.rotation.y = Math.PI
   speak('demolisher', 'Coming down.')
@@ -405,13 +501,28 @@ async function setStatus(id, status, instant) {
   const person = people.get(id)
   if (!person) return
   person.pause?.()
+  // You may have stopped it while this scene was waiting for its turn
+  if (status === 'working' && agent.status !== 'working') return showHome(id)
   if (status !== 'working' && status !== 'stopped') hold(id, null)
-  if (status === 'stopped' && !agent.bad) person.pause = pin(el('div', 'name', 'Stopped'), person.body.position, 3)
-  if (status === 'dungeon') return walk(id, cellOf(id), instant || calm)
-  if (status === 'free' && !agent.bad) { walk(id, homeOf(agent), instant || calm); return }
+  if (status === 'stopped' && !agent.bad && !homes.get(id)?.inside) person.pause = pin(el('div', 'name', 'Stopped'), person.body.position, 3)
+  showHome(id)
+  // The agents that were picked come out and meet on the plaza. The others stay in
+  if (status === 'working' && homes.get(id)?.inside) {
+    leaveHome(id)
+    return walk(id, meetingSpot(agent), instant || calm)
+  }
+  if (status === 'dungeon') {
+    leaveHome(id)
+    return walk(id, cellOf(id), instant || calm)
+  }
+  if (status === 'free' && !agent.bad) return void goHome(id, instant || calm)
   if (status === 'exiled') {
+    const home = homes.get(id)
+    if (home) leaveHome(id)
     if (!instant) await walk(id, places.outside)
     removePerson(id)
+    if (home && !instant) await swingAt({ x: home.spot.x + 1, z: home.spot.z + 3 }, home.house)
+    clearHome(id)
   }
 }
 
@@ -419,7 +530,7 @@ async function setStatus(id, status, instant) {
 export function showEvent(event, instant = false) {
   if (instant) return void show(event, true)
   // STOP must look as instant as it is
-  if (event.type === 'agent.status' && ['stopped', 'working'].includes(event.status) && !state.agents.get(event.agentId).bad) return void setStatus(event.agentId, event.status, false)
+  if (event.type === 'agent.status' && (event.status === 'stopped' || people.get(event.agentId)?.pause) && !state.agents.get(event.agentId).bad) return void setStatus(event.agentId, event.status, false)
   // You ended the project, so show how it ended and skip the scenes that are left
   if (event.type === 'project.status' && event.status !== 'building') for (const late of lines.build.splice(0)) show(late, true)
   const line = partOfAttack(event) ? 'attack' : 'build'
@@ -466,12 +577,13 @@ export function focus(projectId) {
   const plot = plots.get(projectId)
   if (buildings.get(projectId)?.size === 'castle') lookAt(plot.x * 0.45, plot.z * 0.8 + 3, 38 - plot.z * 0.5)
   else if (plot) lookAt(plot.x * 0.35 + 1, plot.z * 0.7 + 6, 29 - plot.z * 0.5)
-  else lookAt(0, 9, 26)
+  else lookAt(start.x, start.z, start.height)
 }
 
 export function wholeKingdom() {
   const lowest = Math.min(0, ...[...plots.values()].map((plot) => (plot.numbers.length > 1 ? plot.z - 9 : plot.z)))
-  lookAt(0, (lowest + 16) / 2, Math.max(44, (16 - lowest) * 1.3))
+  const highest = Math.max(18, ...[...homes.values()].map(({ spot }) => spot.z + 3))
+  lookAt(-2, (lowest + highest) / 2, Math.max(44, (highest - lowest) * 1.25))
 }
 
 export function onPicked(handlers) { onPick = handlers }
@@ -481,8 +593,9 @@ const ray = new THREE.Raycaster()
 function pickAt(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera)
   const targets = [
-    ...[...people].map(([id, { body }]) => ({ object: body, open: () => onPick.agent(id) })),
-    ...[...buildings].map(([id, { group }]) => ({ object: group, open: () => onPick.project(id) }))
+    ...[...people].filter(([, { body }]) => body.visible).map(([id, { body }]) => ({ object: body, open: () => onPick.agent(id) })),
+    ...[...buildings].map(([id, { group }]) => ({ object: group, open: () => onPick.project(id) })),
+    ...[...homes].map(([id, { house }]) => ({ object: house.group, open: () => onPick.agent(id) }))
   ]
   const hits = targets.map(({ object, open }) => ({ open, hit: ray.intersectObject(object)[0] })).filter(({ hit }) => hit)
   hits.sort((a, b) => a.hit.distance - b.hit.distance)[0]?.open()
@@ -532,6 +645,7 @@ renderer.setAnimationLoop((now) => {
   movePeople(seconds, clock.getElapsed())
   for (const building of buildings.values()) building.update(seconds)
   for (const wall of extras) wall.update(seconds)
+  if (!calm) for (const { house } of homes.values()) house.update(seconds)
   const ease = calm ? 1 : 1 - Math.exp(-seconds * 4)
   view.x += (view.toX - view.x) * ease
   view.z += (view.toZ - view.z) * ease

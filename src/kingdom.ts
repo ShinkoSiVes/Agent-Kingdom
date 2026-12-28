@@ -8,9 +8,9 @@ import { Registry, type NewAgent } from './registry.ts'
 import { Workshop } from './workshop.ts'
 
 const citizens: NewAgent[] = [
-  { name: 'Archie', owner: 'Mara Quill', goodAt: 'Planning and clear rules', whenUnclear: 'asks', style: 'Careful and exact. Prefers a small plan that surely works.' },
-  { name: 'Brick', owner: 'Tomas Reed', goodAt: 'Coding and logic', whenUnclear: 'decides', style: 'Blunt and practical. Says so when a plan does not add up.' },
-  { name: 'Pixel', owner: 'Ines Vale', goodAt: 'Front end and page design', whenUnclear: 'decides', style: 'Tidy and calm. Likes generous spacing and clear labels.' }
+  { name: 'Archie', owner: 'Mara Quill', goodAt: 'Planning and clear rules', whenUnclear: 'asks', model: 'opus', style: 'Careful and exact. Prefers a small plan that surely works.' },
+  { name: 'Brick', owner: 'Tomas Reed', goodAt: 'Coding and logic', whenUnclear: 'decides', model: 'sonnet', style: 'Blunt and practical. Says so when a plan does not add up.' },
+  { name: 'Pixel', owner: 'Ines Vale', goodAt: 'Front end and page design', whenUnclear: 'decides', model: 'haiku', style: 'Tidy and calm. Likes generous spacing and clear labels.' }
 ]
 
 // Puts all the parts together. Pass null to keep everything in memory

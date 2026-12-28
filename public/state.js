@@ -1,3 +1,5 @@
+import { usualModel } from './claude-models.js'
+
 // The browser's own copy of the kingdom, rebuilt from the same events the server writes
 export const state = { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], checks: new Map() }
 
@@ -7,13 +9,13 @@ export function applyEvent(event) {
   const agent = state.agents.get(event.agentId)
   const project = state.projects.get(event.projectId)
   switch (event.type) {
-    case 'agent.joined': state.agents.set(event.agent.id, { ...event.agent, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobNames[job]).join(', '), job: null, allowedTo: [] }); break
+    case 'agent.joined': state.agents.set(event.agent.id, { ...event.agent, model: event.agent.model ?? usualModel, goodAt: event.agent.goodAt ?? event.agent.skills.map((job) => jobNames[job]).join(', '), job: null, allowedTo: [] }); break
     case 'agent.status':
       agent.status = event.status
       if (!['working', 'stopped'].includes(event.status)) Object.assign(agent, { job: null, allowedTo: [] })
       break
     case 'job.given': Object.assign(agent, { job: event.job, allowedTo: event.allowedTo }); break
-    case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }) }); break
+    case 'agent.edited': Object.assign(agent, { style: event.style, whenUnclear: event.whenUnclear, ...(event.goodAt !== undefined && { goodAt: event.goodAt, skills: event.skills }), ...(event.look && { look: event.look }), ...(event.model && { model: event.model }) }); break
     case 'agent.task': agent.doing = event.doing; agent.plan = event.plan; agent.doingWhy = event.why; break
     case 'stars.changed': agent.stars = event.stars; agent.starsWhy = event.why; break
     case 'review.posted': state.reviews.push(event.review); break
