@@ -257,7 +257,7 @@ function settle(agent) {
   sign.type = 'button'
   sign.onclick = () => onPick.agent(agent.id)
   const door = { x: spot.x, z: spot.z + 2.2 }
-  homes.set(agent.id, { number, house, sign, spot, door, inside, unpin: pin(sign, house.group.position, house.height) })
+  homes.set(agent.id, { number, house, sign, spot, door, inside, unpin: pin(sign, { x: spot.x + 1.9, z: spot.z + 2.3 }, 0) })
   showHome(agent.id)
 }
 
