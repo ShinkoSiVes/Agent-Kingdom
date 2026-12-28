@@ -209,6 +209,7 @@ function drawCard(agent) {
         !agent.bad && [h('dt', {}, 'Runs on'), h('dd', {}, modelName(agent.model))],
         h('dt', {}, 'Good at'), h('dd', {}, agent.goodAt || 'Nothing special, takes any job'),
         h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ') || 'Nothing until it gets a job'),
+        agent.device && [h('dt', {}, 'Comes from'), h('dd', {}, 'Your Claude Code agents')],
         agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
         !agent.bad && [h('dt', {}, 'If unclear'), h('dd', {}, agent.whenUnclear === 'asks' ? 'Asks you first' : 'Decides by itself')],
         agent.notes.length > 0 && [h('dt', {}, 'Studied'), h('dd', {}, agent.notes.map(({ topic }) => topic).join(' / '))],
@@ -274,22 +275,23 @@ async function openDeviceAgents(goodAt) {
     h('h2', {}, 'Agents on this computer'),
     h('p', {}, 'These are the agents you made for Claude Code. Your files are only read, never changed.'),
     list,
-    h('p', { className: 'note' }, 'An agent brings its name, its model and the start of its instructions. Its tools and skills stay behind, and it starts with 10 stars like everyone else.'),
+    h('p', { className: 'note' }, 'Your real agent does the work here, with its own instructions and skills. It cannot use commands, files or the internet, and it starts with 10 stars like everyone else. This needs your Claude plan, and uses more of it.'),
     h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => openManager(null, '', goodAt) }, 'Make a new one instead'), closeButton())
   )
   try {
     const found = await send('device-agents', {})
-    const here = new Set([...state.agents.values()].map(({ name }) => name))
+    const here = new Set([...state.agents.values()].filter(({ status }) => status !== 'exiled').map(({ name }) => name.toLowerCase()))
     list.replaceChildren(...(found.length ? found.map((ready) =>
-      h('button', { type: 'button', disabled: here.has(ready.name), onclick: () => openManager(null, '', goodAt, ready) },
-        h('b', {}, ready.name), h('small', {}, here.has(ready.name) ? 'Already joined, or was here before' : `${modelName(ready.model)} · ${ready.goodAt || 'No description'}`)))
+      h('button', { type: 'button', disabled: here.has(ready.name.toLowerCase()), onclick: () => openManager(null, '', goodAt, ready) },
+        h('b', {}, ready.name), h('small', {}, here.has(ready.name.toLowerCase()) ? 'Already joined' : `${modelName(ready.model)} · ${ready.goodAt || 'No description'}`)))
       : [h('p', {}, 'No agents found. Claude Code keeps them in the folder .claude/agents in your user folder.')]))
   } catch (error) { list.replaceChildren(h('p', { className: 'error' }, error.message)) }
 }
 
 function agentForm(agent, message, goodAt, ready) {
   const locked = replaying
-  const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? ready?.style ?? '', placeholder: 'Write it like you would tell a person' })
+  const ownName = agent?.device ?? ready?.name
+  const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? '', placeholder: ownName ? 'Nothing needed. It already has its own instructions' : 'Write it like you would tell a person' })
   const note = h('p', { className: 'saved', textContent: message })
   note.setAttribute('role', 'status')
   const problem = h('p', { className: 'error' })
@@ -298,28 +300,32 @@ function agentForm(agent, message, goodAt, ready) {
     oninput: () => (note.textContent = ''),
     onsubmit: async (event) => {
       event.preventDefault()
-      const values = { ...Object.fromEntries(new FormData(form)), look: { ...look } }
+      const values = { ...Object.fromEntries(new FormData(form)), look: { ...look }, ...(ready && { device: ready.name }) }
       try {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
-        await arrived(() => state.agents.get(id)?.style === values.style.trim() && state.agents.get(id).goodAt === values.goodAt.trim() && state.agents.get(id).model === values.model && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
+        await arrived(() => state.agents.get(id)?.style === values.style.trim() && state.agents.get(id).name === values.name.trim() && state.agents.get(id).goodAt === values.goodAt.trim() && state.agents.get(id).model === values.model && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
         openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.${goodAt ? ' Close this and press Start again.' : ''}`)
       } catch (error) { problem.textContent = error.message }
     }
   },
     locked && h('p', { className: 'note' }, 'This is a recorded run, so you can look but not change anything. With a connected AI you can add, edit and remove agents here.'),
     agent
-      ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. It can plan, code or make pages, and is only allowed to do the job it gets in a project.`)
+      ? [
+          h('label', {}, 'Name', h('input', { name: 'name', maxLength: agent.device ? 40 : 16, required: true, value: agent.name, disabled: locked, readOnly: Boolean(agent.device) })),
+          h('p', {}, `Owned by ${agent.owner}. It can plan, code or make pages, and is only allowed to do the job it gets in a project.`)
+        ]
       : [
           h('div', { className: 'pair' },
-            h('label', {}, 'Name', h('input', { name: 'name', maxLength: 16, required: true, value: ready?.name ?? '' })),
+            h('label', {}, 'Name', h('input', { name: 'name', maxLength: ready ? 40 : 16, required: true, value: ready?.name ?? '', readOnly: Boolean(ready) })),
             h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
           h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
+    ownName && h('p', { className: 'note' }, 'This is your own Claude Code agent. It runs as itself, with its own instructions and skills, and keeps its real name. It cannot use commands, files or the internet here.'),
     model,
     h('div', { className: 'look' }, picture, picks),
     h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? ready?.goodAt ?? goodAt, placeholder: 'For example: page design. It gets picked for that first' })),
-    h('label', {}, 'Instructions', instructions),
+    h('label', {}, ownName ? 'Extra instructions for the kingdom (if you like)' : 'Instructions', instructions),
     !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
       h('button', { type: 'button', onclick: () => { instructions.value = `${instructions.value.trim()} ${example}`.trim(); note.textContent = ''; instructions.focus() } }, example))),
     h('label', {}, 'When something is unclear', h('select', { name: 'whenUnclear', disabled: locked },

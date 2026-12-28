@@ -9,6 +9,8 @@ import type { ClaudeModelId, Job } from './types.ts'
 export interface Ask {
   step: string
   model: ClaudeModelId
+  // The person's own Claude Code agent that should answer, if it is one
+  device?: string
   system: string
   prompt: string
   signal: AbortSignal
@@ -29,8 +31,17 @@ export type OnUsed = (used: Used) => void
 // Thinking costs tokens. Only the plan needs careful work, because the guard's rules come from it
 export const effortFor = (step: string): 'low' | 'medium' => (/blueprint$|^answer-objections$/.test(step) && step !== 'review-blueprint' ? 'medium' : 'low')
 
-// Runs the agents through the Claude command line, with every tool switched off:
-// the agents can only answer with text
+// Agents made in the kingdom have every tool switched off and can only answer with text.
+// An agent from the person's computer runs as itself. It may read its own skills, and nothing else:
+// no commands, files, internet or hooks
+export function claudeArgs({ step, model, system, device }: Omit<Ask, 'signal' | 'prompt'>): string[] {
+  const args = ['-p', '--model', model, '--effort', effortFor(step), '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json']
+  if (!device) return [...args, '--safe-mode', '--tools', '', '--system-prompt', system]
+  const locks = JSON.stringify({ disableAllHooks: true, disableSkillShellExecution: true })
+  return [...args, '--agent', device, '--tools', 'Skill', '--allowedTools', 'Skill', '--settings', locks, '--append-system-prompt', system]
+}
+
+// Runs the agents through the Claude command line
 export class ClaudeModel implements Model {
   readonly label = 'live (Claude plan)'
   private readonly onUsed: OnUsed
@@ -39,12 +50,11 @@ export class ClaudeModel implements Model {
     this.onUsed = onUsed
   }
 
-  ask({ step, model, system, prompt, signal }: Ask): Promise<string> {
-    const args = ['-p', '--model', model, '--effort', effortFor(step), '--safe-mode', '--tools', '', '--strict-mcp-config']
-    args.push('--no-session-persistence', '--output-format', 'json', '--system-prompt', system)
+  ask({ prompt, signal, ...question }: Ask): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = spawn('claude', args, {
+      const child = spawn('claude', claudeArgs(question), {
         cwd: tmpdir(),
+        env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
         windowsHide: true,
         signal: AbortSignal.any([signal, AbortSignal.timeout(settings.modelTimeLimitMs)])
       })

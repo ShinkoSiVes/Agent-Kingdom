@@ -7,7 +7,6 @@ import type { ClaudeModelId } from './types.ts'
 export interface DeviceAgent {
   name: string
   goodAt: string
-  style: string
   model: ClaudeModelId
 }
 
@@ -22,26 +21,20 @@ export async function findDeviceAgents(folder = usualFolder()): Promise<DeviceAg
   return found.filter((agent) => agent !== null).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-// The file starts with a few settings between two lines of ---, and the instructions come after them
+// The file starts with a few settings between two lines of ---. The rest is for Claude Code to read
 export function readCard(file: string): DeviceAgent | null {
-  const [, settings, body] = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(file) ?? []
-  if (settings === undefined || body === undefined) return null
+  const [, settings] = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(file) ?? []
+  if (settings === undefined) return null
   const read = (key: string) => {
     // A long value may go on over the next, indented lines
     const value = new RegExp(`^${key}:[ \\t]*(.*(?:\\r?\\n[ \\t]+.*)*)`, 'm').exec(settings)?.[1] ?? ''
     return value.replace(/^[>|][+-]?\s*/, '').replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2')
   }
-  // Kingdom names only have letters, numbers and single spaces
-  const name = shorten(read('name').replace(/[^a-z0-9]+/gi, ' ').trim().replace(/\b[a-z]/g, (letter) => letter.toUpperCase()), 16)
-  if (!name) return null
-  const about = read('description')
+  // Its exact name, because Claude Code starts the agent by that name
+  const name = read('name')
+  if (!/^[a-z0-9]+([ _-][a-z0-9]+)*$/i.test(name) || name.length > 40) return null
   const model = read('model').toLowerCase().match(/haiku|sonnet|opus/)?.[0]
-  return {
-    name,
-    goodAt: shorten(about, 80),
-    style: shorten(`${about} ${body}`.replace(/\s+/g, ' ').trim(), 600),
-    model: (isClaudeModel(model) ? model : usualModel) as ClaudeModelId
-  }
+  return { name, goodAt: shorten(read('description'), 80), model: (isClaudeModel(model) ? model : usualModel) as ClaudeModelId }
 }
 
 // Cuts at the last whole word that fits

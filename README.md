@@ -66,9 +66,10 @@ which one:
 | Claude Opus | A manor with a tower |
 
 You can make a new agent, or press **Use one from this computer** to pick one you already made for Claude
-Code (the files in `.claude/agents`). Its name, model and the start of its instructions fill in the form, and
-you check them before it joins. Your files are only read, and only after you press the button. Its tools and
-skills stay behind, and it starts with 10 stars like everyone else.
+Code (the files in `.claude/agents`). Your real agent then does the work, under its real name and with its own
+instructions and skills. It can only read its skills: commands, files, the internet and hooks are off. It starts
+with 10 stars like everyone else. This needs the Claude plan sign-in and uses more of it, because the agent
+reads its skills at each step. Agents made in the kingdom can be renamed, and an old name stays reserved.
 
 A free agent is inside, with the lights on and smoke from the chimney. Whoever you see outside is
 working, and its house is dark, or studying in the library. The model never changes an agent's stars or who gets picked. Attackers
