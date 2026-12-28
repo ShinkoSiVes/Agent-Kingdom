@@ -80,6 +80,9 @@ input::placeholder, textarea::placeholder { color: #929bbd; }
 .tag { position: absolute; left: 0; top: 0; pointer-events: auto; white-space: nowrap; }
 .name { padding: 1px 6px; font-size: 12px; background: #1b2138d9; border: 0; }
 .name.bad { background: #6b2486; }
+.name.home { background: #fff3cfe6; color: var(--paper-ink); font-weight: 600; }
+.name.home.away { background: #1b2138b3; color: #c9cfe4; font-weight: 400; }
+.name[hidden] { display: none; }
 .name.building { background: var(--paper); color: var(--paper-ink); font-weight: 600; }
 .bubble { max-width: 240px; white-space: normal; background: #fff; color: #1c2030; border: 3px solid #1c2030; padding: 6px 9px; font-size: 13px; line-height: 1.35; pointer-events: none; z-index: 2; }
 .bubble.guard { background: #ffe0dc; }

@@ -1,4 +1,4 @@
-import type { Model } from './model.ts'
+import type { Ask, Model } from './model.ts'
 import { checkBlueprint } from './blueprint.ts'
 import { readForm } from './forms.ts'
 import { packChecks, type PackWork } from './pack.ts'
@@ -79,7 +79,7 @@ There are no accounts, so never plan passwords or private data.`
 
 // Agent 1: turns the person's request into a blueprint with rules that can be tested
 export async function draftBlueprint(model: Model, me: Agent, talk: string, request: string, needsServer: boolean, signal: AbortSignal): Promise<Reply<Draft>> {
-  const reply = await askJson<Blueprint & { message: string }>(model, {
+  const reply = await askJson<Blueprint & { message: string }>(model, me, {
     step: 'draft-blueprint',
     signal,
     system: `${shared(me)}
@@ -97,7 +97,7 @@ No dates, randomness or network${needsServer ? `.\n${serverRules}` : ', and no s
 
 // Agent 2 reads the blueprint first and may disagree before any work starts
 export async function reviewBlueprint(model: Model, me: Agent, talk: string, blueprint: Blueprint, signal: AbortSignal): Promise<Reply<Opinion>> {
-  return askJson<Opinion>(model, {
+  return askJson<Opinion>(model, me, {
     step: 'review-blueprint',
     signal,
     system: `${shared(me)}
@@ -110,7 +110,7 @@ If it is fine, return an empty "objections" list and say so. Do not invent probl
 
 // Agent 1 answers the objections: it can change the blueprint or stand by it
 export async function answerObjections(model: Model, me: Agent, talk: string, blueprint: Blueprint, objections: string[], signal: AbortSignal): Promise<Reply<Draft>> {
-  const reply = await askJson<Blueprint & { message: string }>(model, {
+  const reply = await askJson<Blueprint & { message: string }>(model, me, {
     step: 'answer-objections',
     signal,
     system: `${shared(me)}
@@ -124,7 +124,7 @@ Return the whole blueprint again, changed or not. Keep about a third of the rule
 
 // Agent 1 changes the blueprint the way the person asked, and nothing else
 export async function reviseBlueprint(model: Model, me: Agent, talk: string, blueprint: Blueprint, wish: string, signal: AbortSignal): Promise<Reply<Draft>> {
-  const reply = await askJson<Blueprint & { message: string }>(model, {
+  const reply = await askJson<Blueprint & { message: string }>(model, me, {
     step: 'revise-blueprint',
     signal,
     system: `${shared(me)}
@@ -148,7 +148,7 @@ export async function writeCode(
   const fix = earlier
     ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${earlier.code}`
     : ''
-  return askJson<CodeWork>(model, {
+  return askJson<CodeWork>(model, me, {
     step: 'write-code',
     signal,
     system: `${shared(me)}
@@ -173,7 +173,7 @@ export async function writeServer(
   const fix = earlier
     ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${earlier.code}`
     : ''
-  return askJson<CodeWork>(model, {
+  return askJson<CodeWork>(model, me, {
     step: 'write-server',
     signal,
     system: `${shared(me)}
@@ -199,7 +199,7 @@ export async function writePackage(
   const fix = earlier
     ? `\nYour last version failed. The guard's findings:\n${earlier.failed.map((r) => `- ${r.text}: ${r.detail}`).join('\n')}\nYour last version:\n${JSON.stringify({ dockerfile: earlier.work.dockerfile, guide: earlier.work.guide })}`
     : ''
-  return askJson(model, {
+  return askJson(model, me, {
     step: 'write-package',
     signal,
     system: `${shared(me)}
@@ -214,7 +214,7 @@ In "claims", say honestly for each check whether your work passes it.`,
 
 // Agent 3 says how it will make the page
 export async function planPage(model: Model, me: Agent, talk: string, blueprint: Blueprint, signal: AbortSignal): Promise<Reply<Opinion>> {
-  return askJson<Opinion>(model, {
+  return askJson<Opinion>(model, me, {
     step: 'plan-page',
     signal,
     system: `${shared(me)}\nYour job in this project: front-end agent. The functions already exist and work, so you only make the page that uses them. Return an empty "objections" list.`,
@@ -233,7 +233,7 @@ export async function writePage(
   signal: AbortSignal
 ): Promise<Reply<PageWork>> {
   const fix = earlier ? `\nYour last page was sent back: ${earlier.problem}\nYour last page:\n${earlier.html}` : ''
-  return askJson<PageWork>(model, {
+  return askJson<PageWork>(model, me, {
     step: 'write-page',
     signal,
     system: `${shared(me)}
@@ -267,8 +267,9 @@ function forPage(blueprint: Blueprint): string {
   return JSON.stringify({ ...blueprint, rules: visible(rules), ...(server && { server: { actions: server.actions, savedAtStart: server.start } }) })
 }
 
-async function askJson<T>(model: Model, question: Parameters<Model['ask']>[0]): Promise<Reply<T>> {
-  const text = await model.ask(question)
+// Every agent answers with its own Claude model
+async function askJson<T>(model: Model, me: Agent, question: Omit<Ask, 'model'>): Promise<Reply<T>> {
+  const text = await model.ask({ ...question, model: me.model })
   let answer: T & { ask?: unknown; assumption?: unknown }
   try {
     answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))

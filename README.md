@@ -44,11 +44,26 @@ To use live agents:
 npm start
 ```
 
-A menu asks which AI the agents should use: the Claude Code sign-in on this computer, or your own API
-key for Claude, OpenAI, Gemini or OpenRouter. A key stays in the program's memory until you close it.
-It is never saved to disk, never sent back to the page, and only sent to the AI you picked.
+The agents run on Claude. A menu asks how to reach it: the Claude Code sign-in on this computer, or your
+own Claude API key. A key stays in the program's memory until you close it. It is never saved to disk,
+never sent back to the page, and only sent to Claude.
 
 If port 4100 is taken, set another one with the `PORT` environment variable.
+
+## Where the agents live
+
+Every agent runs on its own Claude model, which you pick under **Manage agents**, and its house shows
+which one:
+
+| Model | House |
+|---|---|
+| Claude Haiku | A wooden cottage |
+| Claude Sonnet | A stone house with two floors |
+| Claude Opus | A manor with a tower |
+
+A free agent is inside, with the lights on and smoke from the chimney. Whoever you see outside is
+working, and its house is dark. The model never changes an agent's stars or who gets picked. Attackers
+have no house.
 
 ## What the agents can build
 
@@ -102,10 +117,11 @@ npm run typecheck
 | `src/controls.ts` | STOP, carry on, remove an agent, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
-| `src/providers.ts` | Connects the person's own AI account and counts the tokens used |
+| `src/providers.ts` | Connects the person's own Claude account and counts the tokens used |
 | `src/forms.ts`, `src/blueprint.ts` | Check windows and blueprints before anything depends on them |
-| `src/settings.ts` | Star amounts, limits and the model |
+| `src/settings.ts` | Star amounts and limits |
 | `public/` | The page and the 3D kingdom. It only shows events and decides nothing |
+| `public/claude-models.js` | The Claude models an agent can run on, and the house that comes with each |
 | `public/looks.js`, `public/models.js` | What agents can wear, and every 3D model, made of plain boxes |
 
 `data/` holds your kingdom, including the agents' private keys. It is never committed. Delete the

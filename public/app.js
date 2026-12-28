@@ -1,6 +1,7 @@
 import { applyEvent, describe, state, jobNames } from './state.js'
 import { lookOf, lookOptions, outfitOf } from './looks.js'
-import { showPortrait } from './portrait.js'
+import { showHouse, showPortrait } from './portrait.js'
+import { claudeModels, modelName, usualModel } from './claude-models.js'
 import { openMenu, setUpMenu, summary, updateMenu } from './menu.js'
 import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
 
@@ -114,6 +115,7 @@ function drawCard(agent) {
       agent.plan?.length > 0 && h('div', {}, h('small', {}, 'Its plan'), h('ol', { className: 'plan' }, agent.plan.map((step) => h('li', {}, step)))),
       h('dl', {},
         h('dt', {}, 'Owner'), h('dd', {}, agent.owner),
+        !agent.bad && [h('dt', {}, 'Runs on'), h('dd', {}, modelName(agent.model))],
         h('dt', {}, 'Good at'), h('dd', {}, agent.goodAt || 'Nothing special, takes any job'),
         h('dt', {}, 'Allowed to'), h('dd', {}, agent.allowedTo.join(', ') || 'Nothing until it gets a job'),
         agent.style && [h('dt', {}, 'Told to'), h('dd', {}, agent.style)],
@@ -162,7 +164,7 @@ function openManager(id = null, message = '', goodAt = '') {
     h('h2', {}, 'Manage agents'),
     h('div', { className: 'manager' },
       h('nav', {},
-        team.map((other) => row(other.name, `${other.goodAt || 'Any job'} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
+        team.map((other) => row(other.name, `${modelName(other.model)} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
         !replaying && row('Add an agent', 'It can do any job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
       agentForm(agent, message, goodAt))
   )
@@ -174,7 +176,7 @@ function agentForm(agent, message, goodAt) {
   const note = h('p', { className: 'saved', textContent: message })
   note.setAttribute('role', 'status')
   const problem = h('p', { className: 'error' })
-  const { picture, picks, look } = lookPicker(agent, locked)
+  const { picture, picks, look, model } = lookPicker(agent, locked)
   const form = h('form', {
     oninput: () => (note.textContent = ''),
     onsubmit: async (event) => {
@@ -183,7 +185,7 @@ function agentForm(agent, message, goodAt) {
       try {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
-        await arrived(() => state.agents.get(id)?.style === values.style.trim() && state.agents.get(id).goodAt === values.goodAt.trim() && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
+        await arrived(() => state.agents.get(id)?.style === values.style.trim() && state.agents.get(id).goodAt === values.goodAt.trim() && state.agents.get(id).model === values.model && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
         openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.${goodAt ? ' Close this and press Start again.' : ''}`)
       } catch (error) { problem.textContent = error.message }
     }
@@ -197,6 +199,7 @@ function agentForm(agent, message, goodAt) {
             h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
           h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
+    model,
     h('div', { className: 'look' }, picture, picks),
     h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? goodAt, placeholder: 'For example: page design. It gets picked for that first' })),
     h('label', {}, 'Instructions', instructions),
@@ -214,7 +217,7 @@ function agentForm(agent, message, goodAt) {
   return form
 }
 
-// The agent as it will look in the kingdom, with a list for each part of it
+// The agent and its house as they will look in the kingdom, with a list for each part
 const lookNames = { outfit: 'Outfit', hat: 'Hair or hat', skin: 'Skin', accessory: 'Extra' }
 function lookPicker(agent, locked) {
   const look = { ...lookOf(agent ?? { id: String(Math.random()) }) }
@@ -223,11 +226,27 @@ function lookPicker(agent, locked) {
   picture.setAttribute('aria-label', 'How this agent looks')
   const portrait = showPortrait(picture, look)
   const lists = Object.entries(lookOptions).map(([part, options]) => {
-    const list = h('select', { disabled: locked, onchange: () => { look[part] = list.value; portrait.setLook(look) } },
+    const list = h('select', { disabled: locked, onchange: () => { look[part] = list.value; portrait.setLook(look); drawHouse() } },
       options.map(({ id, name }) => h('option', { value: id, selected: id === look[part] }, name)))
     return h('label', {}, lookNames[part], list)
   })
-  return { picture, picks: h('div', { className: 'pair' }, lists), look }
+
+  // The house comes with the model, and stars do not depend on either
+  const home = h('canvas', {})
+  home.setAttribute('role', 'img')
+  const hint = h('small', {})
+  const list = h('select', { name: 'model', disabled: locked, onchange: () => drawHouse() },
+    claudeModels.map(({ id, name }) => h('option', { value: id, selected: id === (agent?.model ?? usualModel) }, name)))
+  const small = showHouse(home, list.value, outfitOf({ look }))
+  function drawHouse() {
+    const { hint: words, house } = claudeModels.find(({ id }) => id === list.value)
+    small.setHouse(list.value, outfitOf({ look }))
+    home.setAttribute('aria-label', `Its house: ${house}`)
+    hint.textContent = `${words}. Lives in ${house}. The model gives no extra stars.`
+  }
+  drawHouse()
+  const model = h('div', { className: 'look' }, home, h('label', {}, 'Claude model', list, hint))
+  return { picture, picks: h('div', { className: 'pair' }, lists), look, model }
 }
 
 // Waits for the server's event to reach this page, so the screen shows what was really saved

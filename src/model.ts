@@ -2,10 +2,13 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { settings } from './settings.ts'
+import type { NewAgent } from './registry.ts'
+import type { ClaudeModelId, Job } from './types.ts'
 
 // One question to an AI model. `step` names the question, so a recorded run can be replayed
 export interface Ask {
   step: string
+  model: ClaudeModelId
   system: string
   prompt: string
   signal: AbortSignal
@@ -29,18 +32,15 @@ export const effortFor = (step: string): 'low' | 'medium' => (/blueprint$|^answe
 // Runs the agents through the Claude command line, with every tool switched off:
 // the agents can only answer with text
 export class ClaudeModel implements Model {
-  readonly label: string
-  private readonly model: string
+  readonly label = 'live (Claude plan)'
   private readonly onUsed: OnUsed
 
-  constructor(model: string = settings.model, onUsed: OnUsed = () => {}) {
-    this.model = model
+  constructor(onUsed: OnUsed = () => {}) {
     this.onUsed = onUsed
-    this.label = `live (${model})`
   }
 
-  ask({ step, system, prompt, signal }: Ask): Promise<string> {
-    const args = ['-p', '--model', this.model, '--effort', effortFor(step), '--safe-mode', '--tools', '', '--strict-mcp-config']
+  ask({ step, model, system, prompt, signal }: Ask): Promise<string> {
+    const args = ['-p', '--model', model, '--effort', effortFor(step), '--safe-mode', '--tools', '', '--strict-mcp-config']
     args.push('--no-session-persistence', '--output-format', 'json', '--system-prompt', system)
     return new Promise((resolve, reject) => {
       const child = spawn('claude', args, {
@@ -70,7 +70,13 @@ export class ClaudeModel implements Model {
   }
 }
 
-type Recording = { request: string; answers: { step: string; text: string }[] }
+// What was asked, which extra jobs it took and who was there, so the same run can be shown again
+export interface Recorded {
+  request: string
+  needs: Job[]
+  agents: NewAgent[]
+}
+type Recording = Recorded & { answers: { step: string; model: ClaudeModelId; text: string }[] }
 
 // Passes questions to a real model and saves the answers, so the run can be shown again later
 export class RecordingModel implements Model {
@@ -78,19 +84,19 @@ export class RecordingModel implements Model {
   private readonly answers: Recording['answers'] = []
   private readonly inner: Model
   private readonly file: string
-  private readonly request: string
+  private readonly about: Recorded
 
-  constructor(inner: Model, file: string, request: string) {
+  constructor(inner: Model, file: string, about: Recorded) {
     this.inner = inner
     this.file = file
-    this.request = request
+    this.about = about
     this.label = inner.label
   }
 
   async ask(question: Ask): Promise<string> {
     const text = await this.inner.ask(question)
-    this.answers.push({ step: question.step, text })
-    writeFileSync(this.file, JSON.stringify({ request: this.request, answers: this.answers }, null, 2))
+    this.answers.push({ step: question.step, model: question.model, text })
+    writeFileSync(this.file, JSON.stringify({ ...this.about, answers: this.answers }, null, 2))
     return text
   }
 }
@@ -98,15 +104,16 @@ export class RecordingModel implements Model {
 // Plays back the answers of an earlier real run. Everything else, guard included, still runs live
 export class ReplayModel implements Model {
   readonly label = 'replay of a recorded run'
-  readonly request: string
+  readonly about: Recorded
   private readonly answers: Recording['answers']
   private next = 0
 
   constructor(file: string) {
     if (!existsSync(file)) throw new Error(`There is no recorded run at ${file}`)
-    const recording = JSON.parse(readFileSync(file, 'utf8')) as Recording
-    this.request = recording.request
-    this.answers = recording.answers
+    // Older recordings had no extra jobs and no list of agents
+    const { request, needs = [], agents = [], answers } = JSON.parse(readFileSync(file, 'utf8')) as Recording
+    this.about = { request, needs, agents }
+    this.answers = answers
   }
 
   async ask({ step, signal }: Ask): Promise<string> {

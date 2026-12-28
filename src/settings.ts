@@ -25,6 +25,5 @@ export const settings = {
   // A building is a hall when its blueprint has at least this many rules
   hallFromRules: 7,
 
-  model: 'sonnet',
   modelTimeLimitMs: 180000
 }
