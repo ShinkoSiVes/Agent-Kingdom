@@ -2,12 +2,12 @@
 // The key goes straight to the program on this computer and is not kept in the page
 
 const choices = [
+  { id: 'recording', name: 'Just watch', hint: 'Plays a run recorded earlier. No AI account needed, and it costs nothing.' },
   { id: 'claude-plan', name: 'My Claude plan', hint: 'Uses the Claude Code sign-in on this computer. No key needed.' },
   { id: 'claude', name: 'Claude API key', hint: 'Get a key at platform.claude.com' },
   { id: 'openai', name: 'OpenAI API key', hint: 'Get a key at platform.openai.com' },
   { id: 'gemini', name: 'Gemini API key', hint: 'Get a key at aistudio.google.com' },
-  { id: 'openrouter', name: 'OpenRouter API key', hint: 'Get a key at openrouter.ai' },
-  { id: 'recording', name: 'Just watch', hint: 'Plays a run recorded earlier. No AI account needed, and it costs nothing.' }
+  { id: 'openrouter', name: 'OpenRouter API key', hint: 'Get a key at openrouter.ai' }
 ]
 
 const menu = document.createElement('dialog')
@@ -41,7 +41,7 @@ let current = null
 
 for (const { id, name, hint } of choices) {
   const label = document.createElement('label')
-  const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'provider', value: id, checked: id === 'claude-plan' })
+  const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'provider', value: id, checked: id === 'recording' })
   const words = document.createElement('span')
   words.append(Object.assign(document.createElement('b'), { textContent: name }), Object.assign(document.createElement('small'), { textContent: hint }))
   label.append(input, words)

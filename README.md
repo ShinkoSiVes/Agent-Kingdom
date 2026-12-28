@@ -99,7 +99,7 @@ npm run typecheck
 | `src/host.ts` | Runs the server part of a finished app and saves its data |
 | `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
 | `src/zip.ts` | Makes the download |
-| `src/controls.ts` | STOP, carry on, exile, scrolls |
+| `src/controls.ts` | STOP, carry on, remove an agent, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
 | `src/providers.ts` | Connects the person's own AI account and counts the tokens used |

@@ -75,13 +75,13 @@ export class Controls {
   // Only a person can do this, and there is no way back. The history stays in the log
   exile(agentId: string): void {
     if (this.registry.get(agentId).status === 'exiled') return
-    this.log.add({ type: 'agent.status', agentId, status: 'exiled', why: 'You exiled it. Its key no longer works and its name stays taken' })
+    this.log.add({ type: 'agent.status', agentId, status: 'exiled', why: 'You removed it. Its key no longer works and its name stays taken' })
     this.running.get(agentId)?.abort()
     for (const carryOn of this.waitingForResume.get(agentId) ?? []) carryOn()
     this.waitingForResume.delete(agentId)
     for (const scroll of [...this.log.state.scrolls.values()].filter((scroll) => scroll.agentId === agentId)) {
-      this.log.add({ type: 'scroll.answered', scrollId: scroll.id, choice: 'closed', answers: [], why: 'The agent that asked was exiled' })
-      this.waitingForAnswer.get(scroll.id)?.reject(new Error(`${this.registry.get(agentId).name} was exiled`))
+      this.log.add({ type: 'scroll.answered', scrollId: scroll.id, choice: 'closed', answers: [], why: 'The agent that asked was removed' })
+      this.waitingForAnswer.get(scroll.id)?.reject(new Error(`${this.registry.get(agentId).name} was removed`))
       this.waitingForAnswer.delete(scroll.id)
     }
   }
@@ -114,7 +114,7 @@ export class Controls {
 
   private notExiled(agentId: string): void {
     const { name, status } = this.registry.get(agentId)
-    if (status === 'exiled') throw new Error(`${name} was exiled`)
+    if (status === 'exiled') throw new Error(`${name} was removed`)
   }
 
   private untilNotStopped(agentId: string): Promise<void> {

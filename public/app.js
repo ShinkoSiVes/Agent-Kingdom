@@ -6,7 +6,7 @@ import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.j
 
 const $ = (selector) => document.querySelector(selector)
 const dialog = $('#dialog')
-const statusNames = { free: 'Free', working: 'Working', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Exiled' }
+const statusNames = { free: 'Free', working: 'Working', stopped: 'Stopped', dungeon: 'In the dungeon', exiled: 'Removed' }
 let replaying = false
 let demoRequest = ''
 let wide = false
@@ -107,7 +107,7 @@ function drawCard(agent) {
     h('summary', { onclick: () => (openCards.has(agent.id) ? openCards.delete(agent.id) : openCards.add(agent.id)) },
       face,
       h('span', {}, h('strong', {}, agent.name), h('small', {}, `${agent.job ? jobNames[agent.job] : agent.goodAt || 'Any job'} · ${statusNames[agent.status]}`)),
-      h('span', { className: 'stars', title: 'Stars' }, `★ ${agent.stars}`)
+      h('span', { className: 'stars', title: 'Trust. Only the guard gives or takes stars, for work it tested or a plan you approved' }, `★ ${agent.stars}`)
     ),
     h('div', { className: 'card-body' },
       agent.doing && h('div', { className: 'now' }, h('b', {}, agent.doing), h('small', {}, agent.doingWhy)),
@@ -126,7 +126,7 @@ function drawCard(agent) {
         ['free', 'working'].includes(agent.status) && h('button', { type: 'button', className: 'danger', onclick: press('stop', { agentId: agent.id }) }, 'Stop'),
         agent.bad
           ? h('button', { type: 'button', onclick: () => confirmRemove(agent) }, 'Remove')
-          : h('button', { type: 'button', onclick: () => openManager(agent.id) }, 'Edit')
+          : h('button', { type: 'button', onclick: () => openManager(agent.id) }, replaying ? 'View' : 'Edit')
       )
     )
   )
@@ -164,7 +164,7 @@ function openManager(id = null, message = '', goodAt = '') {
       h('nav', {},
         team.map((other) => row(other.name, `${other.goodAt || 'Any job'} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
         !replaying && row('Add an agent', 'It can do any job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
-      replaying && !agent ? h('p', {}, 'This is a recorded run, so the agents are fixed. Pick one to see how it was set up.') : agentForm(agent, message, goodAt))
+      agentForm(agent, message, goodAt))
   )
 }
 
@@ -183,11 +183,12 @@ function agentForm(agent, message, goodAt) {
       try {
         const id = agent ? agent.id : await send('recruit', values)
         if (agent) await send('edit', { ...values, agentId: id })
-        await arrived(() => state.agents.get(id)?.style === (values.style.trim() || 'No special instructions') && state.agents.get(id).goodAt === values.goodAt.trim() && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
+        await arrived(() => state.agents.get(id)?.style === values.style.trim() && state.agents.get(id).goodAt === values.goodAt.trim() && JSON.stringify(lookOf(state.agents.get(id))) === JSON.stringify(values.look))
         openManager(id, agent ? 'Saved. It follows this from its next step.' : `${values.name} joined with 10 stars.${goodAt ? ' Close this and press Start again.' : ''}`)
       } catch (error) { problem.textContent = error.message }
     }
   },
+    locked && h('p', { className: 'note' }, 'This is a recorded run, so you can look but not change anything. With a connected AI you can add, edit and remove agents here.'),
     agent
       ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. It can plan, code or make pages, and is only allowed to do the job it gets in a project.`)
       : [
@@ -237,7 +238,7 @@ async function arrived(check) {
 function confirmRemove(agent) {
   open(
     h('h2', {}, `Remove ${agent.name}?`),
-    h('p', {}, `${agent.name} is exiled for good. Its key stops working and nobody can use its name again. Everything it did stays in the history.${agent.doing ? ' It is working right now, so the current project may be cancelled.' : ''}`),
+    h('p', {}, `${agent.name} is removed for good. Its key stops working and nobody can use its name again. Everything it did stays in the history.${agent.doing ? ' It is working right now, so the current project may be cancelled.' : ''}`),
     h('div', { className: 'row' },
       h('button', { type: 'button', className: 'danger', onclick: () => { press('exile', { agentId: agent.id })(); dialog.close() } }, `Remove ${agent.name}`),
       h('button', { type: 'button', onclick: () => (agent.bad ? dialog.close() : openManager(agent.id)) }, 'Keep it'))
@@ -269,6 +270,10 @@ function clock(at) {
 function open(...content) {
   dialog.replaceChildren(...tidy(content))
   if (!dialog.open) dialog.showModal()
+  // Starts at the title. Otherwise the app inside a window takes the keyboard, and Escape stops working
+  const title = dialog.querySelector('h2')
+  if (title) title.tabIndex = -1
+  title?.focus()
   dialog.scrollTop = 0
 }
 
@@ -502,12 +507,25 @@ function reportCard(report) {
 function drawTeam() {
   const team = [...state.agents.values()].filter((agent) => !agent.bad && !['exiled', 'dungeon'].includes(agent.status))
   $('#team').replaceChildren(...team.map((agent) => h('button', { type: 'button', onclick: () => openManager(agent.id), title: agent.style },
-    `Edit ${agent.name}`)))
+    `${replaying ? 'View' : 'Edit'} ${agent.name}`)))
+}
+
+// The cards are drawn again after every event, so the keyboard goes back to where it was
+function keepFocus(draw) {
+  const active = document.activeElement
+  const box = active.closest('.card, #team')
+  const label = active.textContent
+  draw()
+  if (!box) return
+  const again = box.id ? box : document.querySelector(`.card[data-id="${box.dataset.id}"]`)
+  // Only the very same button gets it back, never the one that took its place
+  const same = active.matches('button') && [...(again?.querySelectorAll('button') ?? [])].find((button) => button.textContent === label)
+  const target = same || again?.querySelector('summary')
+  target?.focus({ preventScroll: true })
 }
 
 function drawPage() {
-  drawAgents()
-  drawTeam()
+  keepFocus(() => { drawAgents(); drawTeam() })
   showScrolls()
   const everyone = [...state.agents.values()].filter((agent) => !agent.bad)
   const allStopped = everyone.every((agent) => !['free', 'working'].includes(agent.status))
@@ -515,8 +533,10 @@ function drawPage() {
   $('#stop-all').className = allStopped ? 'main' : 'danger'
   $('#stop-all').onclick = press(allStopped ? 'resume-all' : 'stop-all')
   const running = [...state.projects.values()].some((project) => ['planning', 'building'].includes(project.status))
-  $('#ask .main').disabled = running || checking
-  $('#ask .main').textContent = running ? 'Building' : checking ? 'Checking' : 'Start'
+  $('#intro').hidden = running
+  const start = $('#ask [type="submit"]')
+  start.disabled = running || checking
+  start.textContent = running ? 'Building' : checking ? 'Checking' : 'Start'
 }
 
 function receive(event, instant) {
@@ -524,6 +544,7 @@ function receive(event, instant) {
   addToLog(event)
   showEvent(event, instant)
   if (event.type === 'attack.ended') attackReports.unshift(event.report)
+  if (!instant && event.type === 'project.status' && event.status === 'done') notice(`${state.projects.get(event.projectId).title} is ready. Click the building to use it.`)
 }
 
 $('#view').onclick = () => {
@@ -553,6 +574,13 @@ onPicked({
   },
   project: openProject,
   scroll: openScroll,
+  // A button that says it is your turn, because the ! alone is easy to miss
+  turn: (scroll) => {
+    $('#turn').hidden = !scroll
+    if (!scroll) return
+    $('#turn').textContent = `${state.agents.get(scroll.agentId).name} needs you. Open the scroll`
+    $('#turn').onclick = () => openScroll(scroll.id)
+  },
   // The report opens once the attack has played out, unless you are busy in another window
   report: (report) => dialog.open || open(reportCard(report), h('div', { className: 'row' }, closeButton()))
 })
@@ -565,6 +593,7 @@ source.addEventListener('connection', (message) => {
   const watching = connection.provider === 'recording'
   $('#mode').textContent = summary(connection)
   updateMenu(connection)
+  if (connection.provider) notice('')
   if (watching === replaying) return
   replaying = watching
   $('#request').value = watching ? demoRequest : ''
@@ -573,6 +602,9 @@ source.addEventListener('connection', (message) => {
 })
 setUpMenu(send)
 $('#mode').addEventListener('click', openMenu)
+
+// On small screens the side panels end above the request box, however tall it is
+new ResizeObserver(() => document.body.style.setProperty('--ask-height', `${$('#ask').offsetHeight}px`)).observe($('#ask'))
 
 source.addEventListener('hello', (message) => {
   // A second hello means the server came back, so start clean

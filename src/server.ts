@@ -116,10 +116,10 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
   edit: ({ agentId, goodAt, style, whenUnclear, look }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
-    registry.edit(text(agentId, 'agent', 20), text(style || 'No special instructions', 'instructions', 600), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look))
+    registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look))
   },
   recruit: ({ name, owner, goodAt, style, whenUnclear, look }) => {
-    const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: text(style || 'No special instructions', 'instructions', 600) }
+    const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }
     return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look) }, 'You added it').id
   },
   attack: async ({ name }) => {
@@ -129,6 +129,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
 }
 
 const unclearSetting = (value: unknown): WhenUnclear => (value === 'asks' ? 'asks' : 'decides')
+const instructions = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'instructions', 600) : '')
 const strengths = (value: unknown): string => (typeof value === 'string' && value.trim() ? text(value, 'things it is good at', 80) : '')
 
 function chosenLook(look: unknown): Look | undefined {
