@@ -31,7 +31,7 @@ const plots = new Map()
 // Two lines of events, so an attack plays at once and does not wait for a building in progress
 const lines = { build: [], attack: [] }
 const busy = new Set()
-let onPick = { agent() {}, project() {}, scroll() {}, report() {} }
+let onPick = { agent() {}, project() {}, scroll() {}, report() {}, turn() {} }
 
 // The agents are often faster than their walks. The longer the line of events, the faster it plays
 const pace = () => Math.min(5, 1 + Math.max(0, lines.build.length + lines.attack.length - 3) / 4)
@@ -166,7 +166,7 @@ function speak(id, text, className = '') {
   person.bubble?.()
   person.bubbleBox = el('div', `bubble ${className}`, text)
   const unpin = pin(person.bubbleBox, person.body.position, 2.9)
-  const time = Math.min(5200, 1500 + text.length * 32)
+  const time = Math.min(6500, 1500 + text.length * 38)
   const timer = setTimeout(() => person.bubble?.(), time)
   person.bubble = () => { clearTimeout(timer); unpin(); person.bubble = person.bubbleBox = null }
   return time
@@ -427,8 +427,8 @@ export function showEvent(event, instant = false) {
   if (!busy.has(line)) work(line)
 }
 
-const partOfAttack = ({ type, agent, agentId, review, projectId }) =>
-  type.startsWith('attack.') || projectId === 'attack' || Boolean(agent?.bad || review || state.agents.get(agentId)?.bad)
+const partOfAttack = ({ type, agent, agentId, realId, review, projectId }) =>
+  type.startsWith('attack.') || projectId === 'attack' || Boolean(agent?.bad || review || state.agents.get(agentId ?? realId)?.bad)
 
 async function work(line) {
   busy.add(line)
@@ -436,6 +436,7 @@ async function work(line) {
     try { await show(lines[line].shift(), false) } catch (error) { console.error(error) }
   }
   busy.delete(line)
+  if (line === 'build') showScrolls()
 }
 
 // ---------- Scroll icon ----------
@@ -443,6 +444,9 @@ async function work(line) {
 const calls = new Map()
 export function showScrolls() {
   for (const [id, unpin] of calls) if (!state.scrolls.has(id)) { unpin(); calls.delete(id) }
+  // The agent finishes its scene first, so you do not miss what led to its question
+  if (busy.has('build') && state.scrolls.size) return
+  onPick.turn([...state.scrolls.values()][0])
   for (const scroll of state.scrolls.values()) {
     const person = people.get(scroll.agentId)
     if (calls.has(scroll.id) || !person) continue
@@ -523,7 +527,8 @@ addPerson({ id: 'demolisher', name: 'Demolisher', skills: ['demolish'], bad: fal
 const clock = new THREE.Timer()
 renderer.setAnimationLoop((now) => {
   clock.update(now)
-  const seconds = Math.min(0.1, clock.getDelta())
+  // Real time, so people walk as fast on a slow computer. Only a long pause is cut short
+  const seconds = Math.min(0.5, clock.getDelta())
   movePeople(seconds, clock.getElapsed())
   for (const building of buildings.values()) building.update(seconds)
   for (const wall of extras) wall.update(seconds)

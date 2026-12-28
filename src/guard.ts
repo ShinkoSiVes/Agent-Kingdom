@@ -138,8 +138,10 @@ export class Guard {
 
   private changeStars(agentId: string, delta: number, why: string): void {
     const { min, max } = settings.stars
-    const stars = Math.min(max, Math.max(min, this.registry.get(agentId).stars + delta))
-    this.log.add({ type: 'stars.changed', agentId, delta, stars, why })
+    const before = this.registry.get(agentId).stars
+    const stars = Math.min(max, Math.max(min, before + delta))
+    // The history shows what really changed, because nobody can go below the lowest number
+    if (stars !== before) this.log.add({ type: 'stars.changed', agentId, delta: stars - before, stars, why })
   }
 
   private lockUp(agentId: string, why: string): void {

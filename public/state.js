@@ -40,7 +40,7 @@ export function describe(event) {
       free: { text: `${who} is free again`, tone: '' },
       stopped: { text: `${who} was stopped`, tone: 'you' },
       dungeon: { text: `${who} was sent to the dungeon`, tone: 'trouble' },
-      exiled: { text: `${who} was exiled`, tone: 'you' }
+      exiled: { text: `${who} was removed`, tone: 'you' }
     }[event.status]
     case 'job.given': return { text: `${who} got a job: ${jobNames[event.job].toLowerCase()}`, tone: '' }
     case 'agent.task': return event.doing ? { text: `${who}: ${event.doing}`, tone: '' } : null
