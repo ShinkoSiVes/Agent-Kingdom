@@ -23,8 +23,9 @@ export async function appFiles(folder: string, blueprint: Blueprint, work?: Pack
     'logic.js': await read('logic.js'),
     ...(server && { 'api.js': await read('api.js'), 'server-logic.js': await read('server-logic.js') }),
     'server.mjs': await readFile(join(import.meta.dirname, 'app-server.mjs'), 'utf8'),
+    'lockdown.mjs': await readFile(join(import.meta.dirname, 'lockdown.mjs'), 'utf8'),
     'app.json': JSON.stringify({ actions: server?.actions.map((action) => action.name) ?? [], start: server?.start ?? {} }, null, 2),
-    'package.json': JSON.stringify({ name, version: '1.0.0', private: true, type: 'module', engines: { node: '>=22' }, scripts: { start: 'node server.mjs' } }, null, 2),
+    'package.json': JSON.stringify({ name, version: '1.0.0', private: true, type: 'module', engines: { node: '>=22.15' }, scripts: { start: 'node server.mjs' } }, null, 2),
     '.dockerignore': 'data\n',
     Dockerfile: work?.dockerfile ?? (await read('Dockerfile')),
     'README.md': work?.guide ?? (await read('README.md'))
@@ -36,7 +37,7 @@ export const packChecks = (blueprint: Blueprint): Record<string, string> => ({
   starts: 'The packed app starts',
   page: 'It serves the page and its code',
   ...(blueprint.server && { server: 'The server answers, and keeps its data after a restart', private: 'The server code and the saved data cannot be opened from outside' }),
-  dockerfile: 'The Dockerfile starts from the official Node.js 24 image, runs server.mjs as the user "node" and downloads nothing else',
+  dockerfile: 'The Dockerfile starts from the official Node.js 24 image, runs only server.mjs as the user "node" and downloads nothing else',
   ...(blueprint.server && { 'data-folder': 'The Dockerfile sets DATA_DIR to a folder that belongs to the user "node"' }),
   guide: `The guide explains npm start and PORT${blueprint.server ? ', and that DATA_DIR must be kept' : ''}`
 })
@@ -85,13 +86,21 @@ export async function tryApp(files: AppFiles, blueprint: Blueprint): Promise<Rul
 
 // Docker itself is not run here, so the Dockerfile is only read
 function checkText({ Dockerfile: docker = '', 'README.md': guide = '' }: AppFiles, blueprint: Blueprint): Record<string, string | null> {
-  const lines = docker.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+  const lines = docker.replace(/\\\r?\n/g, ' ').split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
   const has = (pattern: RegExp) => lines.some((line) => pattern.test(line))
+  const all = (name: string) => lines.filter((line) => line.toUpperCase().startsWith(`${name} `))
+  // Only what this app needs, so a Dockerfile cannot bring in another image or start something else
+  const strange = lines.find((line) => !/^(FROM|WORKDIR|COPY|ENV|RUN|USER|EXPOSE|VOLUME|LABEL|CMD)\s/i.test(line))
   const wrong = [
+    /^\s*#\s*syntax\s*=/im.test(docker) && 'it must not load another Dockerfile version',
+    strange && `it must not use ${strange.split(/\s/)[0]}`,
+    has(/^COPY\b.*--from/i) && 'it must not copy from another image',
+    has(/NODE_OPTIONS/i) && 'it must not change how Node.js starts',
+    all('RUN').some((line) => !line.slice(4).split('&&').every((part) => /^\s*(mkdir|chown|chmod)\s[^;|`$<>&]*$/.test(part))) && 'RUN may only use mkdir, chown and chmod',
     !/^FROM\s+node:24[\w.-]*$/i.test(lines[0] ?? '') && 'it must start with FROM node:24',
     lines.filter((line) => /^FROM\b/i.test(line)).length > 1 && 'it must use one image',
-    !has(/^CMD\b.*server\.mjs/i) && 'CMD must run server.mjs',
-    !has(/^USER\s+node$/i) && 'it must switch to USER node',
+    (all('CMD').length !== 1 || !/^CMD\s+(\[\s*"node"\s*,\s*"(\.\/)?server\.mjs"\s*\]|node\s+(\.\/)?server\.mjs)$/i.test(all('CMD')[0]!)) && 'CMD must run server.mjs and nothing else',
+    !/^USER\s+node(:node)?$/i.test(all('USER').at(-1) ?? '') && 'it must end as USER node',
     has(/^ADD\b|\b(curl|wget|npm|npx|apt|apk|git)\b/i) && 'it must not download or install anything'
   ].filter(Boolean)
   const missing = ['npm start', 'PORT', ...(blueprint.server ? ['DATA_DIR'] : [])].filter((word) => !guide.includes(word))
