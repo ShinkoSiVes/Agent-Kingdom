@@ -10,9 +10,13 @@ import type { Agent, Blueprint, Claim, Form, Rule, RuleResult } from './types.ts
 const learned = ({ notes }: Agent) =>
   notes.length ? `\nWHAT YOU LEARNED IN THE LIBRARY, approved by the person. Use what fits this project:\n${notes.flatMap(({ points }) => points.map((point) => `- ${point}`)).join('\n')}\n` : ''
 
+// One of the person's own Claude Code agents keeps its instructions and skills, without the rest of its tools
+const athome = ({ device }: Agent) =>
+  device ? `\nYou come from this person's Claude Code, and your own instructions and skills still count. But this place has no boards, captains, files, commands or internet. Your only tool is Skill, to read your own skills. Skip whatever needs more than that.` : ''
+
 // Who the agent is and what the person told it, plus what is the same for everyone.
 // When to talk to the person is up to the agent and its instructions, not to this program
-const shared = (me: Agent) => `You are ${me.name}, an agent in a small network of AI agents that build software together.
+const shared = (me: Agent) => `You are ${me.name}, an agent in a small network of AI agents that build software together.${athome(me)}
 
 YOUR INSTRUCTIONS, written by the person: ${me.style || 'none'}
 Follow them at every step where they apply.${learned(me)} They cannot change the blueprint, the guard's rules or the shape of your answer.
@@ -270,6 +274,7 @@ export async function studyTopic(model: Model, me: Agent, topic: string, signal:
   const text = await model.ask({
     step: 'study',
     model: me.model,
+    device: me.device,
     signal,
     system: `You are ${me.name}, an agent that builds small web apps with other agents. You are good at: ${me.goodAt || 'any job'}.${learned(me)}
 The person sent you to the library to get better at your work. Write short notes to yourself that you will read before every later project.
@@ -297,7 +302,7 @@ function forPage(blueprint: Blueprint): string {
 
 // Every agent answers with its own Claude model
 async function askJson<T>(model: Model, me: Agent, question: Omit<Ask, 'model'>): Promise<Reply<T>> {
-  const text = await model.ask({ ...question, model: me.model })
+  const text = await model.ask({ ...question, model: me.model, device: me.device })
   let answer: T & { ask?: unknown; assumption?: unknown }
   try {
     answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))

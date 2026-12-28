@@ -98,6 +98,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   },
   project: ({ request, needs }) => {
     if (projectRunning) throw new BadRequest('One project at a time. Finish or cancel the current one first')
+    ownAgentsCanRun()
     const replay = replaying ? new ReplayModel(recordingFile) : null
     const about = replay?.about ?? { request: text(request, 'project', 400), needs: extraJobs(needs), agents: everyone() }
     workshop.needAgents(3 + about.needs.length)
@@ -111,6 +112,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     const id = text(projectId, 'project', 20)
     if (log.state.projects.get(id)?.status !== 'done') throw new BadRequest('Only a finished building can be changed')
     const wanted = text(wish, 'change you want', 400)
+    ownAgentsCanRun()
     workshop.needAgents(2)
     projectRunning = true
     workshop.change(id, wanted, connection.open()).finally(() => (projectRunning = false))
@@ -141,17 +143,19 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     log.add({ type: 'orders.changed', orders: { ...log.state.orders, demolisher: { keepCopy, waitMinutes: waitMinutes as number } }, why: `The demolisher ${keepCopy ? 'keeps a copy' : 'deletes everything'} and ${waitMinutes ? 'waits first' : 'starts at once'}` })
   },
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
-  edit: ({ agentId, goodAt, style, whenUnclear, look, model }) => {
+  edit: ({ agentId, name, goodAt, style, whenUnclear, look, model }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
-    registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look), chosenModel(model))
+    registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look), chosenModel(model), name === undefined ? undefined : text(name, 'name', registry.get(text(agentId, 'agent', 20)).device ? 40 : 16))
   },
   // Looks for agents you already made on this computer, only when you press the button
   'device-agents': () => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so adding agents is locked here')
     return findDeviceAgents()
   },
-  recruit: ({ name, owner, goodAt, style, whenUnclear, look, model }) => {
-    const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }
+  recruit: async ({ name, owner, goodAt, style, whenUnclear, look, model, device }) => {
+    const own = device ? (await findDeviceAgents()).find((agent) => agent.name === device) : null
+    if (device && !own) throw new BadRequest('That agent is not on this computer any more')
+    const card = { name: own?.name ?? text(name, 'name', 16), ...(own && { device: own.name }), owner: text(owner, 'owner', 30), style: instructions(style) }
     if (replaying) throw new BadRequest('A recorded run cannot change, so adding agents is locked here')
     if ([...log.state.agents.values()].filter((agent) => !agent.bad && agent.status !== 'exiled').length >= settings.maxAgents) throw new BadRequest(`The village has room for ${settings.maxAgents} agents. Remove one first`)
     return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look), model: chosenModel(model) ?? usualModel }, 'You added it').id
@@ -161,6 +165,7 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     if (replaying) throw new BadRequest('A recorded run cannot change, so nobody can study here')
     const id = text(agentId, 'agent', 20)
     const wanted = text(topic, 'topic', 300)
+    ownAgentsCanRun()
     const problem = library.problem(id, wanted)
     if (problem) throw new BadRequest(problem)
     void library.study(id, wanted, connection.open())
@@ -179,6 +184,12 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
 const extraJobs = (needs: unknown): Job[] => (Array.isArray(needs) ? (['backend', 'deploy'] as Job[]).filter((job) => needs.includes(job)) : [])
 
 // Everyone who could work on a project, saved with a recording
+// Your own agents live in Claude Code, so an API key alone cannot start them
+function ownAgentsCanRun(): void {
+  const own = [...log.state.agents.values()].find(({ device, status }) => device && status !== 'exiled')
+  if (own && !replaying && connection.view().provider === 'claude') throw new BadRequest(`${own.name} runs in Claude Code. Connect with your Claude plan, or remove it first`)
+}
+
 const everyone = (): NewAgent[] =>
   [...log.state.agents.values()].filter(({ bad, status }) => !bad && status === 'free')
     .map(({ name, owner, goodAt, style, whenUnclear, look, model }) => ({ name, owner, goodAt, style, whenUnclear, model, ...(look && { look }) }))

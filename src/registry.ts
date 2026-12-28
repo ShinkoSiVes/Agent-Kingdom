@@ -16,10 +16,11 @@ export interface NewAgent {
   whenUnclear?: WhenUnclear
   look?: Look
   model?: ClaudeModelId
+  device?: string
 }
 
 // Names that look the same count as the same: Brick, BRICK, Br1ck and B rick
-const lookOfName = (name: string) => name.toLowerCase().replaceAll(' ', '').replace(/[1l]/g, 'i').replaceAll('0', 'o')
+const lookOfName = (name: string) => name.toLowerCase().replace(/[ _-]/g, '').replace(/[1l]/g, 'i').replaceAll('0', 'o')
 const reserved = new Set(['guard', 'theguard', 'demolisher', 'thedemolisher', 'you'].map(lookOfName))
 
 // Keeps the ID cards and finds agents by what they can do
@@ -52,11 +53,7 @@ export class Registry {
   // Names are never reused, even after an exile, so nobody can take over an old record.
   // Only plain letters and numbers, because others can look exactly the same
   join(card: NewAgent, why: string): Agent {
-    if (!/^[a-z0-9]+( [a-z0-9]+)*$/i.test(card.name)) throw new Error('A name can only have the letters A to Z, numbers and single spaces')
-    const look = lookOfName(card.name)
-    if (reserved.has(look)) throw new Error(`${card.name} is not an agent, so nobody can use that name`)
-    const twin = [...this.log.state.agents.values()].find((agent) => lookOfName(agent.name) === look)
-    if (twin) throw new Error(twin.name === card.name ? `The name ${card.name} is already taken` : `${card.name} looks too much like ${twin.name}`)
+    this.checkName(card.name, null, Boolean(card.device))
     const keys = makeKeys()
     const agent: Agent = {
       id: randomUUID().slice(0, 8),
@@ -74,6 +71,7 @@ export class Registry {
       whenUnclear: card.whenUnclear ?? 'decides',
       notes: [],
       ...(card.look && { look: card.look }),
+      ...(card.device && { device: card.device }),
       model: card.model ?? usualModel,
       doing: '',
       plan: []
@@ -84,10 +82,29 @@ export class Registry {
     return agent
   }
 
+  // An old name stays with the agent that had it, or someone else could live off its good name
+  private checkName(name: string, ownId: string | null, comesBack = false): void {
+    if (!/^[a-z0-9]+([ _-][a-z0-9]+)*$/i.test(name)) throw new Error('A name can only have the letters A to Z, numbers, and single spaces or dashes')
+    const look = lookOfName(name)
+    if (reserved.has(look)) throw new Error(`${name} is not an agent, so nobody can use that name`)
+    for (const event of this.log.events) {
+      const [id, used] = event.type === 'agent.joined' ? [event.agent.id, event.agent.name] : event.type === 'agent.edited' ? [event.agentId, event.name] : []
+      if (!id || !used || id === ownId || lookOfName(used) !== look) continue
+      // An agent from the person's computer may come back after it was removed
+      if (comesBack && this.get(id).status === 'exiled') continue
+      throw new Error(used === name ? `The name ${name} is already taken` : `${name} looks too much like ${used}`)
+    }
+  }
+
   // Changes how an agent works, never its stars or permissions. A busy agent follows it from its next step
-  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt, look = this.get(agentId).look, model = this.get(agentId).model): void {
-    if (this.get(agentId).status === 'exiled') throw new Error('An exiled agent cannot be edited')
-    this.log.add({ type: 'agent.edited', agentId, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), ...(look && { look }), model, why: 'You changed how it works' })
+  edit(agentId: string, style: string, whenUnclear: WhenUnclear, goodAt = this.get(agentId).goodAt, look = this.get(agentId).look, model = this.get(agentId).model, name = this.get(agentId).name): void {
+    const agent = this.get(agentId)
+    if (agent.status === 'exiled') throw new Error('An exiled agent cannot be edited')
+    if (name !== agent.name) {
+      if (agent.device) throw new Error(`${agent.name} is the name on your computer, so it stays`)
+      this.checkName(name, agentId)
+    }
+    this.log.add({ type: 'agent.edited', agentId, name, style, whenUnclear, goodAt, skills: jobsThatFit(goodAt), ...(look && { look }), model, why: 'You changed how it works' })
   }
 
   // Signs with the agent's own key. `from` can be faked, the key cannot

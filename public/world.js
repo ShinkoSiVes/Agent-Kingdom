@@ -417,6 +417,7 @@ async function show(event, instant) {
     case 'agent.status': return setStatus(event.agentId, event.status, instant)
     case 'agent.edited':
       if (event.look) dress(event.agentId)
+      if (event.name) people.get(event.agentId).name.textContent = event.name
       if (homes.has(event.agentId)) settle(agent)
       return
     case 'job.given': return hold(event.agentId, event.job)

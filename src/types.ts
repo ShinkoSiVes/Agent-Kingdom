@@ -48,6 +48,8 @@ export interface Agent {
   whenUnclear: WhenUnclear
   notes: Note[]
   look?: Look
+  // Set when this is one of the person's own Claude Code agents. It runs as itself, under this exact name
+  device?: string
   // The Claude model it runs on. The house it lives in shows which one
   model: ClaudeModelId
   // What it is doing right now, and the steps it told us it will take
@@ -167,7 +169,7 @@ export interface Review {
 export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'agent.joined'; agent: Agent }
   | { type: 'agent.status'; agentId: string; status: AgentStatus }
-  | { type: 'agent.edited'; agentId: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look; model?: ClaudeModelId }
+  | { type: 'agent.edited'; agentId: string; name?: string; style: string; whenUnclear: WhenUnclear; goodAt: string; skills: Job[]; look?: Look; model?: ClaudeModelId }
   | { type: 'agent.notes'; agentId: string; notes: Note[] }
   | { type: 'job.given'; projectId: string; agentId: string; job: Job; allowedTo: string[] }
   | { type: 'agent.task'; agentId: string; doing: string; plan: string[] }
