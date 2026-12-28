@@ -5,6 +5,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { isClaudeModel, usualModel } from '../public/claude-models.js'
 import { isLook } from '../public/looks.js'
 import { attackNames, type AttackName } from './attacks.ts'
+import { findDeviceAgents } from './device-agents.ts'
 import { AppHost } from './host.ts'
 import { openKingdom } from './kingdom.ts'
 import { appFiles } from './pack.ts'
@@ -143,6 +144,11 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   edit: ({ agentId, goodAt, style, whenUnclear, look, model }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
     registry.edit(text(agentId, 'agent', 20), instructions(style), unclearSetting(whenUnclear), strengths(goodAt), chosenLook(look), chosenModel(model))
+  },
+  // Looks for agents you already made on this computer, only when you press the button
+  'device-agents': () => {
+    if (replaying) throw new BadRequest('A recorded run cannot change, so adding agents is locked here')
+    return findDeviceAgents()
   },
   recruit: ({ name, owner, goodAt, style, whenUnclear, look, model }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }

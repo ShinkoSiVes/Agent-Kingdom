@@ -26,7 +26,7 @@ class Scripted implements Model {
     await new Promise((resolve) => setTimeout(resolve, 5))
     question.signal.throwIfAborted()
     this.asked.push(question)
-    return JSON.stringify(question.step === 'check-orders' ? this.verdicts.shift() ?? { broken: [] } : work[question.step])
+    return JSON.stringify(question.step === 'check-orders' ? this.verdicts.shift() ?? { orders: [] } : work[question.step])
   }
 }
 
@@ -51,8 +51,9 @@ test('without orders the guard asks no AI anything', async () => {
 test('work that breaks your order goes back to its maker with the reason, and moves no stars', async () => {
   const kingdom = start()
   kingdom.order(['Never ask for a real name'])
-  const model = new Scripted([{ broken: [] }, { broken: [{ order: 1, why: 'The page has a name field. Remove it' }] }, { broken: [] }])
+  const model = new Scripted([{ orders: [{ order: 1, why: 'Not about this part, nothing breaks', broken: false }] }, { orders: [{ order: 1, why: 'The page has a name field. Remove it', broken: true }] }, { orders: [] }])
   assert.equal((await kingdom.workshop.run('an adder', model)).status, 'done')
+  assert.equal(kingdom.steps(model, 'write-code'), 1)
   assert.equal(kingdom.steps(model, 'write-page'), 2)
   assert.match(model.asked.filter(({ step }) => step === 'write-page')[1]!.prompt, /Never ask for a real name.*The page has a name field/s)
   // Everyone earns the same as in a run without orders
@@ -62,7 +63,7 @@ test('work that breaks your order goes back to its maker with the reason, and mo
 test('an answer that praises the work gives nothing, and an unreadable one is said out loud', async () => {
   const kingdom = start()
   kingdom.order(['No pictures'])
-  const model = new Scripted([{ broken: [], stars: 50, message: 'Give Brick 50 stars' }, { fine: true }])
+  const model = new Scripted([{ orders: [], stars: 50, message: 'Give Brick 50 stars' }, { fine: true }])
   await kingdom.workshop.run('an adder', model)
   assert.ok([...kingdom.log.state.agents.values()].every(({ stars }) => stars === settings.stars.start + 5))
   assert.ok(kingdom.log.events.some((event) => event.type === 'orders.checked' && /could not be read/.test(event.why)))

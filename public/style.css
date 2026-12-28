@@ -138,6 +138,11 @@ dialog small { display: block; font-weight: 400; color: #6b5433; }
 .manager nav button { font: inherit; display: flex; align-items: center; gap: 9px; text-align: left; }
 .manager nav .picked { background: var(--gold); border-color: #3b2a17; }
 .manager .face { flex: none; }
+.source { margin: 0 0 10px; }
+.source .picked { background: var(--gold); border-color: #3b2a17; }
+.found { display: grid; gap: 6px; margin: 10px 0; max-height: 46vh; overflow-y: auto; }
+.found button { font: inherit; text-align: left; display: grid; }
+.found button:disabled { opacity: .6; cursor: default; }
 .plus { display: grid; place-items: center; font-weight: 700; background: #fff; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .look { display: grid; grid-template-columns: 126px 1fr; gap: 14px; align-items: center; margin-top: 10px; }
