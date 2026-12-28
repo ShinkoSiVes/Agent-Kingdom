@@ -14,6 +14,9 @@ export const settings = {
     impersonation: -30
   },
 
+  // How many houses fit along the two streets
+  maxAgents: 8,
+
   // After this many failed fixes the agents stop trying and ask the person
   maxFixes: 2,
 
@@ -22,6 +25,12 @@ export const settings = {
 
   // How many library topics one agent can remember. Every note costs tokens at each step
   maxTopics: 3,
+
+  // How many orders you can give the guard. Each one is read again with every part
+  maxOrders: 5,
+
+  // How long the demolisher can wait, in minutes
+  waits: [0, 1, 10, 60, 1440],
 
   // How long AI-written code may run before it is killed
   codeTimeLimitMs: 4000,

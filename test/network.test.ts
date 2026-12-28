@@ -266,7 +266,7 @@ test('exiling an agent that is waiting for an answer closes its window and ends 
 test('the demolisher deletes one finished project and nothing else', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'kingdom-test-'))
   try {
-    const { workshop, log, controls } = openKingdom(folder)
+    const { workshop, log, controls, demolisher } = openKingdom(folder)
     log.listen((event) => {
       if (event.type === 'scroll.opened') setImmediate(() => controls.answer(event.scroll.id, event.scroll.choices[0]!.value))
     })
@@ -274,11 +274,11 @@ test('the demolisher deletes one finished project and nothing else', async () =>
     const second = await workshop.run('an adder', new ScriptedModel(answers()))
     const built = (id: string) => existsSync(join(folder, 'projects', id, 'index.html'))
     assert.deepEqual([built(first.id), built(second.id)], [true, true])
-    await workshop.demolish(first.id)
+    await demolisher.send(first.id)
     assert.deepEqual([built(first.id), built(second.id)], [false, true])
     assert.equal(log.state.projects.get(first.id)!.status, 'demolished')
-    await assert.rejects(workshop.demolish(first.id))
-    await assert.rejects(workshop.demolish('..'))
+    await assert.rejects(demolisher.send(first.id))
+    await assert.rejects(demolisher.send('..'))
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

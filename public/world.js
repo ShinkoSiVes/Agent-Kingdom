@@ -3,7 +3,7 @@ import { box, Building, Castle, Home, makeLand, makePerson, makeProp, places } f
 import { outfitOf } from './looks.js'
 import { makeSky } from './sky.js'
 import { celebrate } from './holidays.js'
-import { state } from './state.js'
+import { clockTime, state } from './state.js'
 
 // The 3D view. It only shows what the events say and never decides anything
 const canvas = document.querySelector('#world')
@@ -207,7 +207,7 @@ function meetingSpot(agent) {
   return { x: places.plaza.x + Math.cos(angle) * ring, z: places.plaza.z + 0.6 + Math.sin(angle) * ring * 0.8 }
 }
 
-// The houses stand in rows of three south-west of the plaza. Each row has its own street, and a lane joins them
+// The houses stand in rows of four south-west of the plaza. Each row has its own street, and a lane joins them
 const streetOf = (z) => 25 + Math.max(0, Math.floor((z - 18.5) / 8)) * 8
 const amongHouses = ({ x, z }) => x < 3 && z > 19.5
 
@@ -250,7 +250,7 @@ function settle(agent) {
   const inside = homes.get(agent.id)?.inside ?? true
   clearHome(agent.id)
   const house = new Home(agent.model, outfitOf(agent))
-  const spot = { x: -3.4 - (number % 3) * 6.6, z: 21.4 + Math.floor(number / 3) * 8 }
+  const spot = { x: -3.4 - (number % 4) * 6.6, z: 21.4 + Math.floor(number / 4) * 8 }
   house.group.position.set(spot.x, 0, spot.z)
   scene.add(house.group)
   const sign = el('button', 'name home', agent.name)
@@ -363,6 +363,17 @@ function build(projectId, size, instant) {
   if (!instant) focus(projectId)
 }
 
+function rebuild(projectId, instant) {
+  const { size, title, parts } = state.projects.get(projectId)
+  build(projectId, size, instant)
+  nameBuilding(projectId, title)
+  const building = buildings.get(projectId)
+  building.layFoundation()
+  building.setWalls('passed', true)
+  building.setInterior('passed', true)
+  for (const part of ['server', 'package']) if (parts[part]) building.raise?.(part, parts[part].state, true)
+}
+
 function clearPlot(projectId) {
   const building = buildings.get(projectId)
   if (building) scene.remove(building.group)
@@ -447,12 +458,26 @@ async function show(event, instant) {
         if (!instant) await tearDown(event.projectId)
         clearPlot(event.projectId)
       }
+      // You brought it back from its copy, so it stands again at once
+      if (event.status === 'done' && !buildings.has(event.projectId)) rebuild(event.projectId, instant)
       if (event.status === 'done') buildings.get(event.projectId)?.finish()
       // A finished building goes back to build mode when you ask for a change
       if (event.status === 'building' && buildings.get(event.projectId)?.trim.visible) {
         buildings.get(event.projectId).reopen()
         if (!instant) focus(event.projectId)
       }
+      return
+    case 'project.doomed': {
+      const { title } = state.projects.get(event.projectId)
+      if (buildings.has(event.projectId)) nameBuilding(event.projectId, event.tearDownAt ? `${title} · comes down at ${clockTime(event.tearDownAt)}` : title)
+      if (!instant && event.tearDownAt) return wait(speak('demolisher', `I will be there at ${clockTime(event.tearDownAt)}.`))
+      return
+    }
+    case 'orders.checked':
+      if (instant || !event.broken.length) return
+      await walk('guard', { x: siteOf(event.projectId, 'plan').x + 1.6, z: siteOf(event.projectId, 'plan').z - 2 })
+      await wait(speak('guard', `Your orders say no. ${event.broken[0].detail}`, 'guard'))
+      walk('guard', places.guard)
       return
     case 'part.state': {
       const building = buildings.get(event.projectId)

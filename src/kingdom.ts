@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Attacks } from './attacks.ts'
 import { Controls } from './controls.ts'
+import { Demolisher } from './demolisher.ts'
 import { Guard } from './guard.ts'
 import { Library } from './library.ts'
 import { EventLog } from './log.ts'
@@ -34,6 +35,7 @@ export function openKingdom(dataFolder: string | null) {
     guard,
     controls,
     library: new Library(log, registry, controls),
+    demolisher: new Demolisher(log, dataFolder),
     attacks: new Attacks(log, registry, guard),
     workshop: new Workshop(log, registry, guard, controls, at('projects') ?? '')
   }

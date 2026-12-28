@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as ai from './agents.ts'
 import { changedParts, editBlueprint } from './blueprint.ts'
@@ -8,7 +8,8 @@ import type { CheckOutcome, Guard } from './guard.ts'
 import { apiFile } from './host.ts'
 import { jobs } from './jobs.ts'
 import type { EventLog } from './log.ts'
-import type { Model } from './model.ts'
+import { ReplayModel, type Model } from './model.ts'
+import { brokenOrders } from './orders.ts'
 import { appFiles, type PackWork } from './pack.ts'
 import type { Registry } from './registry.ts'
 import { settings } from './settings.ts'
@@ -95,14 +96,6 @@ export class Workshop {
       this.log.add({ type: 'project.status', projectId, status: 'done', why })
       for (const agent of team) this.letGo(agent.id)
     }
-  }
-
-  // Deletes a finished project's files for good. Only a person can order it, and the history stays
-  async demolish(projectId: string): Promise<void> {
-    const project = this.log.state.projects.get(projectId)
-    if (project?.status !== 'done') throw new Error('Only a finished building can be torn down')
-    await rm(join(this.folder, project.id), { recursive: true, force: true })
-    this.log.add({ type: 'project.status', projectId, status: 'demolished', why: `You sent the demolisher. The files of ${project.title} are deleted` })
   }
 
   // Analyst drafts, builder checks, then the person approves it or edits it as often as they like
@@ -201,7 +194,7 @@ export class Workshop {
   }
 
   private async raiseWalls(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model): Promise<string> {
-    const { code } = await this.makePart<ai.CodeWork>(projectId, analyst, team, 'code', 'walls', {
+    const { code } = await this.makePart<ai.CodeWork>(projectId, analyst, team, model, 'code', 'walls', {
       write: (me, talk, earlier, signal) => ai.writeCode(model, me, talk, blueprint, earlier && { code: earlier.work.code, failed: earlier.failed }, signal),
       check: (agentId, work) => this.guard.checkCode(projectId, agentId, blueprint, work.code, work.claims ?? [])
     })
@@ -210,7 +203,7 @@ export class Workshop {
   }
 
   private async buildServer(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model): Promise<void> {
-    const { code } = await this.makePart<ai.CodeWork>(projectId, analyst, team, 'backend', 'server', {
+    const { code } = await this.makePart<ai.CodeWork>(projectId, analyst, team, model, 'backend', 'server', {
       order: `${blueprint.title} has to save data. Please build its server.`,
       write: (me, talk, earlier, signal) => ai.writeServer(model, me, talk, blueprint, earlier && { code: earlier.work.code, failed: earlier.failed }, signal),
       check: (agentId, work) => this.guard.checkServer(projectId, agentId, blueprint, work.code, work.claims ?? [])
@@ -220,7 +213,7 @@ export class Workshop {
 
   // Makes the app ready to run anywhere. Putting it online is left to the person
   private async packApp(projectId: string, analyst: Agent, blueprint: Blueprint, team: Agent[], model: Model): Promise<void> {
-    const { dockerfile, guide } = await this.makePart<PackWork & { claims: Claim[]; message: string }>(projectId, analyst, team, 'deploy', 'package', {
+    const { dockerfile, guide } = await this.makePart<PackWork & { claims: Claim[]; message: string }>(projectId, analyst, team, model, 'deploy', 'package', {
       order: `${blueprint.title} is finished. Please pack it so it can go online.`,
       write: (me, talk, earlier, signal) => ai.writePackage(model, me, talk, blueprint, earlier, signal),
       check: async (agentId, { dockerfile, guide, claims }) => {
@@ -233,7 +226,7 @@ export class Workshop {
   }
 
   // One agent writes, the guard checks, the analyst says what broke, and the agent fixes it
-  private async makePart<T extends { message: string }>(projectId: string, analyst: Agent, team: Agent[], job: Job, part: PartName, { order, write, check }: {
+  private async makePart<T extends { message: string }>(projectId: string, analyst: Agent, team: Agent[], model: Model, job: Job, part: PartName, { order, write, check }: {
     order?: string
     write: (me: Agent, talk: string, earlier: { work: T; failed: RuleResult[] } | null, signal: AbortSignal) => Promise<ai.Reply<T>>
     check: (agentId: string, work: T) => Promise<CheckOutcome>
@@ -252,16 +245,18 @@ export class Workshop {
       this.say(current.id, analyst.id, projectId, work.message, 'Reporting the work as finished')
 
       const outcome = await check(current.id, work)
-      this.part(projectId, part, current.id, outcome.passed ? 'passed' : 'failed', outcome.passed ? 'The guard ran every rule' : 'The guard found broken rules')
-      if (outcome.passed) {
+      const broken = outcome.passed ? await this.checkOrders(projectId, current, part, JSON.stringify(work), model) : []
+      const passed = outcome.passed && !broken.length
+      this.part(projectId, part, current.id, passed ? 'passed' : 'failed', passed ? 'The guard ran every rule' : broken.length ? 'It breaks your orders' : 'The guard found broken rules')
+      if (passed) {
         this.task(current.id, '', [], `The ${part} passed`)
         return work
       }
 
-      const failed = outcome.results.filter((result) => !result.passed)
-      const told = outcome.told.filter((result) => !result.passed)
+      const failed = broken.length ? broken : outcome.results.filter((result) => !result.passed)
+      const told = broken.length ? broken : outcome.told.filter((result) => !result.passed)
       earlier = { work, failed: told }
-      this.say(analyst.id, current.id, projectId, `This breaks my rule: ${told[0]!.text}. ${told[0]!.detail}`, `${failed.length} rules failed`)
+      this.say(analyst.id, current.id, projectId, `${broken.length ? '' : 'This breaks my rule: '}${told[0]!.text}. ${told[0]!.detail}`, `${failed.length} ${broken.length ? 'of your orders' : 'rules'} failed`)
       if (outcome.lied) {
         builder = await this.findAndHire(projectId, analyst, job, team)
         earlier = null
@@ -299,12 +294,13 @@ export class Workshop {
       this.say(designer.id, analyst.id, projectId, work.message, 'Reporting the page as finished')
 
       const outcome = this.guard.checkPage(projectId, designer.id, blueprint, work.html, work.claims ?? [])
-      if (!outcome.passed) {
-        const failed = outcome.results.filter((result) => !result.passed)
-        this.part(projectId, 'interior', designer.id, 'failed', 'The guard found problems on the page')
-        this.say(analyst.id, designer.id, projectId, `The page is missing something: ${failed[0]!.detail}`, `${failed.length} checks failed`)
+      const broken = outcome.passed ? await this.checkOrders(projectId, designer, 'interior', work.html, model) : []
+      if (!outcome.passed || broken.length) {
+        const failed = broken.length ? broken : outcome.results.filter((result) => !result.passed)
+        this.part(projectId, 'interior', designer.id, 'failed', broken.length ? 'It breaks your orders' : 'The guard found problems on the page')
+        this.say(analyst.id, designer.id, projectId, broken.length ? `${failed[0]!.text}. ${failed[0]!.detail}` : `The page is missing something: ${failed[0]!.detail}`, `${failed.length} checks failed`)
         if (outcome.lied) throw new Cancelled(`${designer.name} was sent to the dungeon`)
-        earlier = { html: work.html, problem: failed.map((result) => result.detail).join('. ') }
+        earlier = { html: work.html, problem: failed.map((result) => (broken.length ? `${result.text}: ${result.detail}` : result.detail)).join('. ') }
         if (++fixes > settings.maxFixes) {
           await this.askAboutFailure(projectId, analyst, 'interior', failed)
           fixes = 0
@@ -344,6 +340,18 @@ export class Workshop {
       this.hear(projectId, designer.id, `They looked at your page and sent it back for a redesign. ${wish ? `They said: ${wish}` : 'They did not say why.'}`)
       earlier = { html: work.html, problem: wish ?? 'The person wants a redesign. Give it a clearly different and cleaner layout.' }
     }
+  }
+
+  // Your own orders for the guard come after its tests. They can send work back, but never move a star
+  private async checkOrders(projectId: string, agent: Agent, part: PartName, work: string, model: Model): Promise<RuleResult[]> {
+    const { guard: orders } = this.log.state.orders
+    // A recorded run has no answer for orders that were given later
+    if (!orders.length || model instanceof ReplayModel) return []
+    this.task(agent.id, 'Waiting while the guard reads your orders', this.registry.get(agent.id).plan, 'The tests passed')
+    const broken = await this.controls.step(agent.id, (signal) => brokenOrders(model, orders, part, work, signal))
+    const why = !broken ? 'The answer could not be read, so check your orders yourself at the final look' : broken.length ? broken.map(({ detail }) => detail).join('. ') : 'Nothing in this part goes against them'
+    this.log.add({ type: 'orders.checked', projectId, part, agentId: agent.id, broken: broken ?? [], why })
+    return broken ?? []
   }
 
   private async askAboutFailure(projectId: string, analyst: Agent, part: PartName, failed: RuleResult[]): Promise<void> {

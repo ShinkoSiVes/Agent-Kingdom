@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { isClaudeModel, usualModel } from '../public/claude-models.js'
 import { isLook } from '../public/looks.js'
@@ -20,8 +20,18 @@ const root = join(import.meta.dirname, '..')
 const startsInReplay = process.argv.includes('--replay')
 const recordingFile = join(root, 'recordings', 'demo.json')
 const dataFolder = join(root, 'data', startsInReplay ? 'replay' : 'live')
+const port = Number(process.env.PORT) || settings.port
+// Take the port before opening the log, so a second copy cannot write into the log of the one that runs
+const server = createServer()
+await new Promise<void>((ready) => {
+  server.once('error', (error: NodeJS.ErrnoException) => {
+    console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Is Agent Kingdom already open at http://localhost:${port}? To run a second copy, set PORT to another number` : error.message)
+    process.exit(1)
+  })
+  server.listen(port, '127.0.0.1', ready)
+})
 const kingdom = openKingdom(dataFolder)
-const { log, registry, controls, attacks, workshop, library } = kingdom
+const { log, registry, controls, attacks, workshop, library, demolisher } = kingdom
 
 const fileTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -31,7 +41,6 @@ const fileTypes: Record<string, string> = {
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8'
 }
-const port = Number(process.env.PORT) || settings.port
 const appHost = new AppHost()
 let projectRunning = false
 let checking: AbortController | null = null
@@ -111,9 +120,25 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   'stop-all': () => {
     checking?.abort()
     controls.stopAll()
+    demolisher.spareAll()
   },
   'resume-all': () => controls.resumeAll(),
-  demolish: ({ projectId }) => workshop.demolish(text(projectId, 'project', 20)),
+  demolish: ({ projectId }) => demolisher.send(text(projectId, 'project', 20)),
+  'demolish-now': ({ projectId }) => demolisher.tearDown(text(projectId, 'project', 20)),
+  spare: ({ projectId }) => demolisher.spare(text(projectId, 'project', 20)),
+  'bring-back': ({ projectId }) => demolisher.bringBack(text(projectId, 'project', 20)),
+  'delete-copy': ({ projectId }) => demolisher.deleteCopy(text(projectId, 'project', 20)),
+  // Only the person gives orders. No agent has a way to reach these
+  'guard-orders': ({ orders }) => {
+    if (replaying) throw new BadRequest('A recorded run cannot change, so orders are locked here')
+    if (!Array.isArray(orders) || orders.length > settings.maxOrders) throw new BadRequest(`Give at most ${settings.maxOrders} orders`)
+    const guard = orders.map((order) => text(order, 'order', 160))
+    log.add({ type: 'orders.changed', orders: { ...log.state.orders, guard }, why: guard.length ? `The guard also watches for: ${guard.join(' / ')}` : 'The guard only does its own checks' })
+  },
+  'demolisher-orders': ({ keepCopy, waitMinutes }) => {
+    if (typeof keepCopy !== 'boolean' || !settings.waits.includes(waitMinutes as number)) throw new BadRequest('Pick the orders from the lists')
+    log.add({ type: 'orders.changed', orders: { ...log.state.orders, demolisher: { keepCopy, waitMinutes: waitMinutes as number } }, why: `The demolisher ${keepCopy ? 'keeps a copy' : 'deletes everything'} and ${waitMinutes ? 'waits first' : 'starts at once'}` })
+  },
   exile: ({ agentId }) => controls.exile(text(agentId, 'agent', 20)),
   edit: ({ agentId, goodAt, style, whenUnclear, look, model }) => {
     if (replaying) throw new BadRequest('A recorded run cannot change, so agents are locked here')
@@ -121,6 +146,8 @@ const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
   },
   recruit: ({ name, owner, goodAt, style, whenUnclear, look, model }) => {
     const card = { name: text(name, 'name', 16), owner: text(owner, 'owner', 30), style: instructions(style) }
+    if (replaying) throw new BadRequest('A recorded run cannot change, so adding agents is locked here')
+    if ([...log.state.agents.values()].filter((agent) => !agent.bad && agent.status !== 'exiled').length >= settings.maxAgents) throw new BadRequest(`The village has room for ${settings.maxAgents} agents. Remove one first`)
     return registry.join({ ...card, goodAt: strengths(goodAt), whenUnclear: unclearSetting(whenUnclear), look: chosenLook(look), model: chosenModel(model) ?? usualModel }, 'You added it').id
   },
   // Only this button sends an agent to the library. The study itself goes on in the background
@@ -181,7 +208,7 @@ function text(value: unknown, what: string, longest: number): string {
   return clean
 }
 
-const server = createServer(async (req, res) => {
+server.on('request', async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', `http://localhost:${port}`)
     // Only this computer may talk to the server, whatever name the request arrives under
@@ -273,7 +300,7 @@ async function sendFile(res: ServerResponse, folder: string, path: string, built
   let name = ''
   try { name = decodeURIComponent(path) } catch { return send(res, 404, { error: 'Not found' }) }
   const file = normalize(join(folder, name))
-  if (!file.startsWith(folder + sep) || !existsSync(file)) return send(res, 404, { error: 'Not found' })
+  if (!file.startsWith(folder + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, { error: 'Not found' })
   const headers: Record<string, string> = { 'content-type': fileTypes[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' }
   if (builtAt) {
     // Pages made by agents are locked in: own code only, and no calls except to their own server
@@ -290,6 +317,4 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 }
 
 if (startsInReplay) welcomeRecorded()
-server.listen(port, '127.0.0.1', () => {
-  console.log(`Agent Kingdom is open at http://localhost:${port} (${startsInReplay ? 'replay' : 'live'})`)
-})
+console.log(`Agent Kingdom is open at http://localhost:${port} (${startsInReplay ? 'replay' : 'live'})`)

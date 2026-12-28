@@ -16,16 +16,23 @@ export class EventLog {
     if (!file) return
     mkdirSync(dirname(file), { recursive: true })
     if (!existsSync(file)) return
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line) continue
-      const event = JSON.parse(line) as KingdomEvent
-      this.events.push(event)
-      applyEvent(this.state, event)
+    const saved = readFileSync(file, 'utf8')
+    let broken = 0
+    for (const line of saved.split('\n')) {
+      if (!line.trim()) continue
+      // A computer that switches off halfway leaves half a line. One bad line must not lock you out
+      try {
+        const event = JSON.parse(line) as KingdomEvent
+        applyEvent(this.state, event)
+        this.events.push(event)
+      } catch { broken++ }
     }
+    if (broken) console.warn(`Skipped ${broken} line(s) in ${file} that could not be read`)
+    if (saved && !saved.endsWith('\n')) appendFileSync(file, '\n')
   }
 
   add(newEvent: NewEvent): KingdomEvent {
-    const event = { ...newEvent, seq: this.events.length + 1, at: new Date().toISOString() } as KingdomEvent
+    const event = { ...newEvent, seq: (this.events.at(-1)?.seq ?? 0) + 1, at: new Date().toISOString() } as KingdomEvent
     if (this.file) appendFileSync(this.file, JSON.stringify(event) + '\n')
     this.events.push(event)
     applyEvent(this.state, event)
