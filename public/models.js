@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { accessories, chooser, hats, lookOf, outfits, skins } from './looks.js'
 
 export { isLook, lookOf, lookOptions, outfitOf } from './looks.js'
+export { makeLand, places } from './land.js'
 
 // ---------- The basics ----------
 
@@ -38,7 +39,7 @@ function place(mesh, i, [x, y, z], [w, h, d], turn = 0) {
 }
 
 // A model is a list of [position, size, color]. The whole list is sent to the graphics card in one go
-function draw(parent, parts) {
+export function draw(parent, parts) {
   const mesh = new THREE.InstancedMesh(cube, solid, parts.length)
   const color = new THREE.Color()
   parts.forEach(([position, size, shade], i) => {
@@ -459,126 +460,4 @@ export class Home {
       puff.scale.setScalar(0.35 + age * 0.4)
     })
   }
-}
-
-// ---------- The land ----------
-
-export const places = {
-  plaza: { x: 0, z: 13 },
-  guard: { x: 12.2, z: 17 },
-  demolisher: { x: 5.6, z: 17.4 },
-  gate: { x: 16, z: 13 },
-  outside: { x: 25, z: 13 },
-  dungeon: { x: -15, z: 13 }
-}
-
-// A fixed pattern, so the land looks the same on every visit
-const noise = (x, y) => Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1
-
-// How far a spot is inside the road, the lane or the plaza. Below zero is grass
-function pathDepth(x, z) {
-  const road = x > -14 ? 2 - Math.abs(z - 14) : -9
-  const lane = z < 14 ? 1.5 - Math.abs(x) : -9
-  return Math.max(road, lane, 6 - Math.hypot(x, z - 13))
-}
-
-function groundColor(x, z) {
-  const speck = noise(x, z)
-  const depth = pathDepth(x, z)
-  if (depth > 0 && depth < 0.5) return speck > 0.4 ? '#b8965f' : '#a98a58'
-  if (depth > 0) {
-    const fromMiddle = Math.hypot(x, z - 13)
-    if (Math.abs(fromMiddle - 4.6) < 0.3 || fromMiddle < 0.9) return '#c09a62'
-    return speck > 0.95 ? '#b9b3a2' : speck > 0.5 ? '#d3b57f' : '#cbab74'
-  }
-  const meadow = Math.sin(x * 0.31 + z * 0.12) + Math.sin(z * 0.27 - x * 0.09) > 0.7
-  const greens = meadow ? ['#86bd68', '#8dc26e', '#82b864'] : ['#7fb562', '#78ad5b', '#74a858']
-  return speck > 0.97 ? '#659a4b' : greens[Math.floor(speck * 3)]
-}
-
-function makeGround() {
-  const size = 96
-  const canvas = Object.assign(document.createElement('canvas'), { width: size * 2, height: size * 2 })
-  const ctx = canvas.getContext('2d')
-  for (let x = 0; x < size * 2; x++) for (let y = 0; y < size * 2; y++) {
-    ctx.fillStyle = groundColor(x / 2 - size / 2, y / 2 - size / 2)
-    ctx.fillRect(x, y, 1, 1)
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.magFilter = texture.minFilter = THREE.NearestFilter
-  texture.colorSpace = THREE.SRGBColorSpace
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: texture }))
-  ground.rotation.x = -Math.PI / 2
-  ground.receiveShadow = true
-  return ground
-}
-
-// Grass, flowers and stones, only where nobody builds or walks
-function meadowParts() {
-  const parts = []
-  for (let i = 0; i < 700; i++) {
-    const x = noise(i, 1) * 90 - 45
-    const z = noise(i, 2) * 90 - 45
-    const onPlot = z < 5 && Math.abs(x) < 22.5 && Math.abs(((z + 60.5) % 11) - 5.5) < 4.5
-    const inDungeon = Math.abs(x + 15) < 5 && Math.abs(z - 13) < 4
-    if (onPlot || inDungeon || pathDepth(x, z) > -0.4) continue
-    if (i % 9 === 0) parts.push([[x, 0, z], [0.5, 0.25, 0.4], '#a3a69c'])
-    else if (i % 4 === 0) parts.push([[x, 0, z], [0.08, 0.25, 0.08], '#4a8c4a'], [[x, 0.25, z], [0.22, 0.16, 0.22], ['#f4f1e6', '#ffd95c', '#f59ac0'][i % 3]])
-    else parts.push([[x, 0, z], [0.12, 0.34, 0.12], '#5f9a48'], [[x + 0.16, 0, z + 0.1], [0.12, 0.22, 0.12], '#93c974'])
-  }
-  return parts
-}
-
-const leaves = [['#3f7d43', '#4a8c4a'], ['#4a8c4a', '#58994f'], ['#d98aa6', '#eba6bd'], ['#2f6b4a', '#397a55']]
-
-function treeParts([x, z], i) {
-  const [dark, light] = leaves[i % leaves.length]
-  const trunk = [[x, 0, z], [0.7, 1.6, 0.7], '#6b4526']
-  if (i % 4 === 3) return [trunk, [[x, 1.1, z], [2.7, 0.9, 2.7], dark], [[x, 2, z], [2, 0.9, 2], light], [[x, 2.9, z], [1.3, 0.9, 1.3], dark], [[x, 3.8, z], [0.6, 0.7, 0.6], light]]
-  return [trunk, [[x, 1.4, z], [2.6, 1.5, 2.6], dark], [[x, 2.9, z], [1.6, 1.1, 1.6], light], [[x + 1, 2.1, z + 0.9], [1.1, 0.9, 1.1], light], [[x - 1, 0, z + 1.2], [0.9, 0.5, 0.7], dark]]
-}
-
-// The directory agents search
-function boardParts() {
-  const parts = [[[-2.2, 0, 9], [0.2, 2.4, 0.2], '#6b4526'], [[2.2, 0, 9], [0.2, 2.4, 0.2], '#6b4526'], [[0, 0.9, 9], [4.8, 1.5, 0.2], '#8d5a2f'], [[0, 2.4, 9], [5.2, 0.2, 0.8], '#b5482f'], [[0, 2.6, 9], [5.2, 0.18, 0.4], '#c65a3e']]
-  const pins = ['#d43c3c', '#3f6fd1', '#ffc53d', '#2fa39a']
-  pins.forEach((pin, i) => parts.push([[-1.6 + i * 1.05, 1.15 + (i % 2) * 0.12, 9.12], [0.7, 0.85, 0.04], '#f3e3bd'], [[-1.6 + i * 1.05, 1.85, 9.16], [0.14, 0.14, 0.04], pin]))
-  return parts
-}
-
-const torch = (x, y, z) => [[[x, y, z], [0.14, 0.5, 0.14], '#5b3a21'], [[x, y + 0.5, z], [0.3, 0.3, 0.3], '#ff9a3d'], [[x, y + 0.75, z], [0.16, 0.2, 0.16], '#ffe28a']]
-const lamp = ([x, z]) => [[[x, 0, z], [0.16, 1.7, 0.16], '#3a3f55'], [[x, 1.7, z], [0.4, 0.4, 0.4], '#ffe28a'], [[x, 2.1, z], [0.5, 0.12, 0.5], '#3a3f55']]
-
-function gateParts() {
-  const parts = [[[16, 3.6, 13.5], [1, 0.9, 5], '#83869a'], [[16, 4.5, 13.5], [1.3, 0.2, 5], '#b3b6c2']]
-  for (const z of [10, 17]) {
-    parts.push([[16, 0, z], [2.3, 0.5, 2.3], '#83869a'], [[16, 0.5, z], [2, 3.9, 2], '#9a9daa'], [[16, 1.7, z], [2.04, 0.2, 2.04], '#8b8e9d'], [[16, 4.4, z], [2.4, 0.5, 2.4], '#b3b6c2'])
-    for (const x of [15.2, 16.8]) for (const side of [-0.8, 0.8]) parts.push([[x, 4.9, z + side], [0.6, 0.5, 0.6], '#b3b6c2'])
-    parts.push([[17.05, 2.1, z], [0.08, 1.9, 0.9], '#d43c3c'], [[17.1, 2.8, z], [0.08, 0.5, 0.5], '#ffc53d'], ...torch(15.6, 2, z + 1.1))
-  }
-  // Low walls, so the gate is part of something
-  for (const z of [7.4, 19.6]) parts.push([[16, 0, z], [1, 1.5, 3.2], '#9a9daa'], [[16, 1.5, z - 1], [1, 0.4, 0.7], '#b3b6c2'], [[16, 1.5, z + 0.9], [1, 0.4, 0.7], '#b3b6c2'])
-  return parts
-}
-
-// A low cell with bars, open at the top so prisoners can be seen
-function dungeonParts() {
-  const { x, z } = places.dungeon
-  const parts = [[[x, 0, z], [9, 0.2, 6], '#4b4d5c'], [[x, 0.2, z - 2.8], [9, 2.6, 0.5], '#5d6072'], [[x, 2.3, z + 2.8], [8.4, 0.2, 0.2], '#23242e']]
-  for (const side of [-4.3, 4.3]) parts.push([[x + side, 0.2, z], [0.5, 2.6, 6], '#5d6072'], [[x + side, 0.2, z + 2.8], [0.8, 3, 0.8], '#6d7084'], ...torch(x + side, 3.2, z + 2.8))
-  for (let i = 0; i < 10; i++) parts.push([[x - 3.7 + i * 0.82, 0.2, z + 2.8], [0.12, 2.2, 0.12], '#23242e'])
-  for (let i = 0; i < 6; i++) parts.push([[x - 3.8 + i * 1.5, 2.8, z - 2.8], [0.8, 0.45, 0.6], '#6d7084'], [[x - 3.2 + i * 1.3, 0.2, z - 1.6 + (i % 3) * 1.5], [1, 0.03, 0.9], '#565869'])
-  return parts
-}
-
-// Ground, paths, trees, the gate, the dungeon and the notice board
-export function makeLand(scene) {
-  const land = new THREE.Group()
-  const trees = [[-24, 4], [-23, -6], [-25, -16], [-22, -26], [-24, -36], [24, 5], [23, -5], [25, -15], [22, -27], [25, -37], [-8, 21], [7, 22], [-20, 22], [20, 21], [-28, 14], [-9, -42], [10, -43], [0, 26]]
-  const lamps = [[-2, 5], [2, -5.5], [-2, -16.5], [2, -27.5], [-2, -38.5]]
-  land.add(makeGround())
-  // Small plants cast no shadow, which keeps the picture calm and fast
-  draw(land, meadowParts()).castShadow = false
-  draw(land, [...trees.flatMap(treeParts), ...lamps.flatMap(lamp), ...boardParts(), ...gateParts(), ...dungeonParts()])
-  scene.add(land)
 }

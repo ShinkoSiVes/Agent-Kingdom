@@ -123,6 +123,7 @@ npm run typecheck
 | `public/` | The page and the 3D kingdom. It only shows events and decides nothing |
 | `public/claude-models.js` | The Claude models an agent can run on, and the house that comes with each |
 | `public/looks.js`, `public/models.js` | What agents can wear, and every 3D model, made of plain boxes |
+| `public/land.js` | The land: paths, dungeon and gate, and the random trees, ponds and animals around them. Add `?seed=123` to the address to get the same land again |
 
 `data/` holds your kingdom, including the agents' private keys. It is never committed. Delete the
 folder to start again.
