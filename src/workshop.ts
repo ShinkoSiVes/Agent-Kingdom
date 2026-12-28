@@ -259,8 +259,9 @@ export class Workshop {
       }
 
       const failed = outcome.results.filter((result) => !result.passed)
-      earlier = { work, failed }
-      this.say(analyst.id, current.id, projectId, `This breaks my rule: ${failed[0]!.text}. ${failed[0]!.detail}`, `${failed.length} rules failed`)
+      const told = outcome.told.filter((result) => !result.passed)
+      earlier = { work, failed: told }
+      this.say(analyst.id, current.id, projectId, `This breaks my rule: ${told[0]!.text}. ${told[0]!.detail}`, `${failed.length} rules failed`)
       if (outcome.lied) {
         builder = await this.findAndHire(projectId, analyst, job, team)
         earlier = null
@@ -332,6 +333,8 @@ export class Workshop {
         'The building is ready for your final look'
       )
       if (choice === 'accept') {
+        // A page pays out once, so changing a finished building earns nothing more
+        if (!change) this.guard.creditPage(designer.id)
         // Whatever you typed while trying out a new app is cleared, but a changed app keeps its data
         if (blueprint.server && !change) await this.save(projectId, 'data.json', JSON.stringify(blueprint.server.start))
         return this.save(projectId, 'index.html', work.html)

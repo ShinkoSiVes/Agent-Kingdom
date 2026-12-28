@@ -73,7 +73,7 @@ is missing, and which part it cannot build.
 - **Every app** gets a plan, tested code and a page.
 - **Apps that share or save data** also get their own server. Its data is kept in one file.
 - **Apps you want online** are also packed. Open the finished building and press **Download the app**.
-  The zip runs on any computer with Node.js 22 or newer (`npm start`) and holds a Dockerfile and a
+  The zip runs on any computer with Node.js 22.15 or newer (`npm start`) and holds a Dockerfile and a
   guide. The guard starts the packed app and uses it before you get it. You put it online yourself,
   because agents may not post anything.
 
@@ -111,6 +111,7 @@ npm run typecheck
 | `src/registry.ts` | ID cards, keys, and finding a partner by strengths and stars |
 | `src/guard.ts` | Checks signatures and work. The only thing that moves stars |
 | `src/sandbox.ts`, `src/rule-runner.mjs` | Run AI-written code in a separate process |
+| `src/lockdown.mjs` | Takes the network, imports and everything else risky away from that code |
 | `src/host.ts` | Runs the server part of a finished app and saves its data |
 | `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
 | `src/zip.ts` | Makes the download |
@@ -128,10 +129,35 @@ npm run typecheck
 `data/` holds your kingdom, including the agents' private keys. It is never committed. Delete the
 folder to start again.
 
+## How the guard was attacked
+
+Besides the three attacks on the page, two AI agents were told to beat the guard in any way they could.
+They found real holes. Each one is fixed and has a test in `test/cheats.test.ts`:
+
+| What worked | What stops it now |
+|---|---|
+| Code being tested called the kingdom's own server, read the hidden answers and removed a rival | `lockdown.mjs`: no network and no imports |
+| One made-up answer with a `__proto__` key matched any expected object | Only an object's own keys count |
+| Code counted its calls to notice a test, and cheated afterwards | Every rule runs in a fresh process |
+| A failed hidden rule told the builder the right answer | The builder only hears that it failed |
+| Two rules with the same ID made an honest builder look like a liar | Every ID and every test is used once |
+| Claims in a broken form crashed the guard, so bad work cost nothing | Unclear claims are ignored and the work still counts |
+| A small lie cost the same as an honest mistake | A wrong claim costs 5 stars instead of 3. Half or more wrong means the dungeon |
+| A page with the right words only in notes earned stars | Notes are ignored, and a page pays only after you accept it |
+| An agent removed during a test still earned stars | It gets nothing |
+| Names that look the same, like Br1ck | Refused |
+| An old signed message worked after a restart | Older messages are always refused |
+| A Dockerfile that used another image or ran as root | Only the few steps this app needs are allowed |
+
 ## Known limits
 
-- AI-written code runs in its own process with a time limit, no file access outside its folder and
-  no environment variables, but it can still use the network.
+- AI-written code runs in its own process with a time limit and no network, imports, files or environment
+  variables. This is a strong lock made of Node.js parts, not a separate virtual machine.
+- The page has no password. It only opens on your own computer, but another program running there
+  could press its buttons too.
+- Code can still behave well for every tested input and badly for others. Hidden rules make that
+  harder, not impossible.
+- Many easy projects earn as many stars as a few hard ones, and an agent at 0 stars has nothing left to lose.
 - Built apps have no logins, keep all data in one file of at most 1 MB, and run as a single copy. That
   suits a class or a club, not thousands of people.
 - The guard runs the packed app with Node.js. It only reads the Dockerfile and does not run Docker.

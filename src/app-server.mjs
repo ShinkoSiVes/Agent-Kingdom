@@ -4,9 +4,13 @@ import { mkdirSync, existsSync, readFileSync } from 'node:fs'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { lockDown } from './lockdown.mjs'
 
 const here = import.meta.dirname
 const app = JSON.parse(readFileSync(join(here, 'app.json'), 'utf8'))
+// The app's own code was written by an AI, so it gets no network, files or imports
+const { console, process } = globalThis
+if (app.actions.length) lockDown('./server-logic.js')
 const logic = app.actions.length ? await import('./server-logic.js') : {}
 const dataFolder = process.env.DATA_DIR || join(here, 'data')
 const dataFile = join(dataFolder, 'data.json')

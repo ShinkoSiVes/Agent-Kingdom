@@ -8,9 +8,13 @@ const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value
 function readRules(raw: unknown, names: Set<string>, letter: string, seen: Set<string>): Rule[] {
   return list(raw).slice(0, 20).flatMap((rule, i) => {
     if (!names.has(String(rule.fn)) || !Array.isArray(rule.args) || !('expect' in rule)) return []
-    const wanted = text(rule.id, 20)
-    const id = wanted && !seen.has(wanted) ? wanted : `${letter}-${i + 1}`
-    seen.add(id)
+    // Asking the same thing twice makes stars too easy, or cannot be right with two different answers
+    const call = `${rule.fn}(${JSON.stringify(rule.args)})`
+    if (seen.has(call)) return []
+    // Every ID is used once, or a claim about one rule could be held against another
+    let id = text(rule.id, 20)
+    for (let number = i + 1; !id || seen.has(id); number++) id = `${letter}-${number}`
+    seen.add(call).add(id)
     return [{ id, text: text(rule.text, 300), fn: String(rule.fn), args: rule.args, expect: rule.expect, hidden: rule.hidden === true }]
   })
 }
@@ -37,7 +41,7 @@ export function checkBlueprint(raw: unknown, needsServer = false): Blueprint {
   }))
   const seen = new Set<string>()
   const goodRules = readRules(rules, new Set(fns.map((fn) => fn.name)), 'rule', seen)
-  const elements = list(pageElements).slice(0, 20).map((item) => ({ id: text(item.id, 60), purpose: text(item.purpose, 300) })).filter((item) => item.id)
+  const elements = list(pageElements).slice(0, 20).map((item) => ({ id: text(item.id, 60), purpose: text(item.purpose, 300) })).filter((item, i, all) => item.id && all.findIndex(({ id }) => id === item.id) === i)
 
   if (!text(title, 80)) throw new Error('The blueprint needs a title')
   if (goodRules.length < 3) throw new Error('The blueprint needs at least 3 rules the guard can test')

@@ -9,6 +9,7 @@ export const settings = {
     blueprintApproved: 5,
     partPassed: 5,
     partFailedHonest: -3,
+    partFailedWrongClaim: -5,
     partFailedLied: -15,
     impersonation: -30
   },

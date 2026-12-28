@@ -38,6 +38,7 @@ export class AppHost {
     const result = await runAction(await readFile(codeFile, 'utf8'), action, data, input)
     const saved = JSON.stringify(result.data)
     if (saved.length > biggestData) throw new Error('This app has saved too much data')
+    if (JSON.stringify(result.reply).length > biggestData) throw new Error('This app gave too long an answer')
     await writeFile(dataFile, saved)
     return result.reply
   }

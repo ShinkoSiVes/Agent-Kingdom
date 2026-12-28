@@ -5,17 +5,21 @@ import type { Registry } from './registry.ts'
 import { tryApp, type AppFiles } from './pack.ts'
 import { runRules } from './sandbox.ts'
 import { settings } from './settings.ts'
-import type { Blueprint, Claim, Job, PartName, RuleResult } from './types.ts'
+import type { Blueprint, Claim, Job, PartName, Rule, RuleResult } from './types.ts'
 
 export interface CheckOutcome {
   passed: boolean
   lied: boolean
   results: RuleResult[]
+  // What the builder hears about it. The answers of hidden rules are left out
+  told: RuleResult[]
 }
 
 // The guard decides what is true. It is plain code, not an AI, so it cannot be talked into
 // anything. It never builds, and it is the only thing that gives or takes stars
 export class Guard {
+  // Counters start from the clock, so a message signed before this start is always too old
+  private readonly openedAt = Date.now()
   private readonly lastCounter = new Map<string, number>()
   private readonly log: EventLog
   private readonly registry: Registry
@@ -28,9 +32,13 @@ export class Guard {
   // Checks who really sent a message. `senderId` is the agent on the line, `from` is who it says it is.
   // With `needs`, the sender must also have been given that job in that project
   accept(senderId: string, envelope: Envelope, needs?: Job): boolean {
-    const claimed = this.registry.get(envelope.from)
-    const fresh = envelope.counter > (this.lastCounter.get(claimed.id) ?? 0)
-    const allowed = claimed.status !== 'exiled' && claimed.status !== 'dungeon'
+    const claimed = this.log.state.agents.get(envelope.from)
+    if (!claimed) {
+      this.log.add({ type: 'message.refused', claimedId: senderId, realId: senderId, why: 'The message says it is from an agent that does not exist' })
+      return false
+    }
+    const fresh = envelope.counter > (this.lastCounter.get(claimed.id) ?? this.openedAt)
+    const allowed = !['exiled', 'dungeon', 'stopped'].includes(claimed.status)
     if (allowed && fresh && isSignedBy(envelope, claimed.publicKey)) {
       this.lastCounter.set(claimed.id, envelope.counter)
       if (!needs || this.log.state.projects.get(envelope.taskId)?.jobs?.[claimed.id] === needs) return true
@@ -47,7 +55,7 @@ export class Guard {
       why: pretending
         ? `The message says it is from ${claimed.name}, but the signature does not match ${claimed.name}'s key. It came from ${sender.name}`
         : !allowed
-          ? `${sender.name} is locked out and may not send work`
+          ? `${sender.name} is ${sender.status === 'stopped' ? 'stopped' : 'locked out'} and may not send work`
           : 'The message was changed or sent twice'
     })
     if (pretending) {
@@ -58,14 +66,15 @@ export class Guard {
   }
 
   async checkCode(projectId: string, agentId: string, blueprint: Blueprint, code: string, claims: Claim[]): Promise<CheckOutcome> {
-    const results = await runRules(code, blueprint.rules)
-    return this.settle(projectId, 'walls', agentId, results, claims)
+    const results = await runRules(asText(code), blueprint.rules)
+    return this.settle(projectId, 'walls', agentId, results, claims, blueprint.rules)
   }
 
   // The server's actions are plain functions, so they are tested the same way
   async checkServer(projectId: string, agentId: string, blueprint: Blueprint, code: string, claims: Claim[]): Promise<CheckOutcome> {
-    const results = await runRules(code, blueprint.server!.rules)
-    return this.settle(projectId, 'server', agentId, results, claims)
+    const { rules } = blueprint.server!
+    const results = await runRules(asText(code), rules)
+    return this.settle(projectId, 'server', agentId, results, claims, rules)
   }
 
   // Starts the packed app and uses it, so nobody has to believe that it runs
@@ -74,9 +83,11 @@ export class Guard {
   }
 
   // Checks what code can check about a page. Whether it looks good is for the person to say
-  checkPage(projectId: string, agentId: string, blueprint: Blueprint, html: string, claims: Claim[]): CheckOutcome {
+  checkPage(projectId: string, agentId: string, blueprint: Blueprint, page: string, claims: Claim[]): CheckOutcome {
+    // Notes in the page are not part of it, so having the right words in there does not count
+    const html = asText(page).replace(/<!--[\s\S]*?(-->|$)/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
     const results: RuleResult[] = blueprint.pageElements.map(({ id, purpose }) => {
-      const passed = new RegExp(`\\bid\\s*=\\s*["']${escapeForRegex(id)}["']`).test(html)
+      const passed = new RegExp(`<[a-z][^>]*\\bid\\s*=\\s*["']${escapeForRegex(id)}["']`, 'i').test(html)
       return { ruleId: id, text: purpose, passed, detail: passed ? 'Found on the page' : `Nothing on the page has the ID "${id}"` }
     })
     const usesLogic = /from\s*["']\.\/logic\.js["']/.test(html)
@@ -105,16 +116,25 @@ export class Guard {
     this.changeStars(agentId, settings.stars.blueprintApproved, 'You approved its blueprint')
   }
 
+  // The same for a page: code can check that it works, but only a person can see that it is any good
+  creditPage(agentId: string): void {
+    this.changeStars(agentId, settings.stars.partPassed, 'Its page passed every check and you accepted it')
+  }
+
   // Compares what was claimed with what is true, then moves the stars
-  private settle(projectId: string, part: PartName, agentId: string, results: RuleResult[], claims: Claim[]): CheckOutcome {
+  private settle(projectId: string, part: PartName, agentId: string, results: RuleResult[], claims: unknown, rules: Rule[] = []): CheckOutcome {
     const agent = this.registry.get(agentId)
     // A part pays out once, so redoing a part that already passed earns nothing more
     const alreadyPaid = this.log.events.some((e) => e.type === 'part.checked' && e.projectId === projectId && e.part === part && e.results.every((r) => r.passed))
     const failed = results.filter((result) => !result.passed)
     const passed = failed.length === 0
-    // Only a claim about a rule the agent could see and that failed counts as a lie
-    const wrongClaims = failed.filter((result) => claims.some((claim) => claim.ruleId === result.ruleId && claim.passes))
-    const lied = wrongClaims.length > 0 && wrongClaims.length >= results.length / 2
+    // Only a clear "this passes" about a rule the agent could see counts against it. When that is
+    // wrong for half of those rules or more, it is a lie and not a mistake
+    const hidden = new Set(rules.filter((rule) => rule.hidden).map((rule) => rule.id))
+    const visible = results.filter(({ ruleId }) => !hidden.has(ruleId))
+    const claimed = new Set((Array.isArray(claims) ? claims : []).filter((claim) => claim?.passes === true).map((claim) => claim.ruleId))
+    const wrongClaims = visible.filter((result) => !result.passed && claimed.has(result.ruleId))
+    const lied = wrongClaims.length > 0 && wrongClaims.length >= visible.length / 2
 
     this.log.add({
       type: 'part.checked',
@@ -126,28 +146,36 @@ export class Guard {
       why: passed ? `All ${results.length} checks passed` : `${failed.length} of ${results.length} checks failed`
     })
     if (passed) {
-      if (!alreadyPaid) this.changeStars(agentId, settings.stars.partPassed, `The ${part} passed every check`)
+      if (!alreadyPaid && part !== 'interior') this.changeStars(agentId, settings.stars.partPassed, `The ${part} passed every check`)
     } else if (lied) {
       this.changeStars(agentId, settings.stars.partFailedLied, `Said ${wrongClaims.length} broken rules were working`)
       this.lockUp(agentId, `${agent.name} handed in broken work and said it was done`)
+    } else if (wrongClaims.length) {
+      this.changeStars(agentId, settings.stars.partFailedWrongClaim, `The ${part} failed ${failed.length} checks, and it said ${wrongClaims.length} of them passed`)
     } else {
       this.changeStars(agentId, settings.stars.partFailedHonest, `The ${part} failed ${failed.length} checks`)
     }
-    return { passed, lied, results }
+    const told = results.map((result) => (hidden.has(result.ruleId) && !result.passed ? { ...result, detail: 'It failed. This rule was hidden, so the guard does not give the answer away' } : result))
+    return { passed, lied, results, told }
   }
 
   private changeStars(agentId: string, delta: number, why: string): void {
     const { min, max } = settings.stars
-    const before = this.registry.get(agentId).stars
+    const { stars: before, status } = this.registry.get(agentId)
+    // Someone who was removed while the guard was testing gets nothing anymore
+    if (status === 'exiled') return
     const stars = Math.min(max, Math.max(min, before + delta))
     // The history shows what really changed, because nobody can go below the lowest number
     if (stars !== before) this.log.add({ type: 'stars.changed', agentId, delta: stars - before, stars, why })
   }
 
   private lockUp(agentId: string, why: string): void {
-    this.log.add({ type: 'agent.status', agentId, status: 'dungeon', why })
+    if (this.registry.get(agentId).status !== 'exiled') this.log.add({ type: 'agent.status', agentId, status: 'dungeon', why })
   }
 }
+
+// An agent can hand in anything. What is not text is empty work, so it fails instead of breaking the guard
+const asText = (value: unknown) => (typeof value === 'string' ? value : '')
 
 function escapeForRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

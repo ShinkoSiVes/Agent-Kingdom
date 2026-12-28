@@ -18,6 +18,10 @@ export interface NewAgent {
   model?: ClaudeModelId
 }
 
+// Names that look the same count as the same: Brick, BRICK, Br1ck and B rick
+const lookOfName = (name: string) => name.toLowerCase().replaceAll(' ', '').replace(/[1l]/g, 'i').replaceAll('0', 'o')
+const reserved = new Set(['guard', 'theguard', 'demolisher', 'thedemolisher', 'you'].map(lookOfName))
+
 // Keeps the ID cards and finds agents by what they can do
 export class Registry {
   private readonly privateKeys = new Map<string, string>()
@@ -45,9 +49,14 @@ export class Registry {
     return [...this.log.state.agents.values()].find((agent) => agent.name.toLowerCase() === name.toLowerCase())
   }
 
-  // Names are never reused, even after an exile, so nobody can take over an old record
+  // Names are never reused, even after an exile, so nobody can take over an old record.
+  // Only plain letters and numbers, because others can look exactly the same
   join(card: NewAgent, why: string): Agent {
-    if (this.byName(card.name)) throw new Error(`The name ${card.name} is already taken`)
+    if (!/^[a-z0-9]+( [a-z0-9]+)*$/i.test(card.name)) throw new Error('A name can only have the letters A to Z, numbers and single spaces')
+    const look = lookOfName(card.name)
+    if (reserved.has(look)) throw new Error(`${card.name} is not an agent, so nobody can use that name`)
+    const twin = [...this.log.state.agents.values()].find((agent) => lookOfName(agent.name) === look)
+    if (twin) throw new Error(twin.name === card.name ? `The name ${card.name} is already taken` : `${card.name} looks too much like ${twin.name}`)
     const keys = makeKeys()
     const agent: Agent = {
       id: randomUUID().slice(0, 8),
