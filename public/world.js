@@ -54,6 +54,7 @@ function pin(element, spot, height, speaker = null) {
 
 const point = new THREE.Vector3()
 function placeTags() {
+  const spoken = []
   for (const { element, spot, height, speaker } of pinned) {
     point.set(spot.x, (spot.y ?? 0) + height, spot.z).project(camera)
     const x = (point.x + 1) / 2 * innerWidth
@@ -66,6 +67,15 @@ function placeTags() {
       const edge = innerWidth > 700 ? document.querySelector('#agents').offsetWidth + 20 : 8
       left = Math.max(edge + half, Math.min(innerWidth - edge - half, x))
       top = Math.max(60 + element.offsetHeight, y)
+      // Speech never covers other speech. The newer one moves above, or below when there is no room
+      const height = element.offsetHeight
+      const covers = (other) => Math.abs(left - other.left) < half + other.half + 6 && top > other.top - other.height - 6 && top - height < other.top + 6
+      let other
+      for (let tries = 0; tries < 4 && (other = spoken.find(covers)); tries++) {
+        const above = other.top - other.height - 8
+        top = above - height > 60 ? above : other.top + height + 8
+      }
+      spoken.push({ left, top, half, height })
     }
     if (speaker?.bubbleBox) top -= speaker.bubbleBox.offsetHeight + 6
     element.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px) translate(-50%, -100%)`
@@ -173,7 +183,7 @@ function speak(id, text, className = '') {
   person.bubble?.()
   person.bubbleBox = el('div', `bubble ${className}`, text)
   const unpin = pin(person.bubbleBox, person.body.position, 2.9)
-  const time = Math.min(6500, 1500 + text.length * 38)
+  const time = Math.min(9000, 1500 + text.length * 38)
   const timer = setTimeout(() => person.bubble?.(), time)
   person.bubble = () => { clearTimeout(timer); unpin(); person.bubble = person.bubbleBox = null }
   return time

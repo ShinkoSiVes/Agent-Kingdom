@@ -34,10 +34,9 @@
   <form id="ask" class="ask">
     <button id="turn" type="button" class="main" hidden></button>
     <p id="intro">AI agents build a small app together. Press Start, then approve their plan. Stars show trust: only the guard gives them, for work it tested or a plan you approved.</p>
-    <p id="team" class="team"></p>
     <label for="request">What should the agents build?</label>
     <div>
-      <input id="request" maxlength="400" autocomplete="off" placeholder="A small tool with clear right answers">
+      <textarea id="request" maxlength="400" rows="2" placeholder="A small tool with clear right answers"></textarea>
       <button type="submit" class="main">Start</button>
     </div>
     <p id="notice" role="status"></p>
