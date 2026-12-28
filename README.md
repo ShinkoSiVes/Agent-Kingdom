@@ -65,6 +65,11 @@ which one:
 | Claude Sonnet | A stone house with two floors |
 | Claude Opus | A manor with a tower |
 
+You can make a new agent, or press **Use one from this computer** to pick one you already made for Claude
+Code (the files in `.claude/agents`). Its name, model and the start of its instructions fill in the form, and
+you check them before it joins. Your files are only read, and only after you press the button. Its tools and
+skills stay behind, and it starts with 10 stars like everyone else.
+
 A free agent is inside, with the lights on and smoke from the chimney. Whoever you see outside is
 working, and its house is dark, or studying in the library. The model never changes an agent's stars or who gets picked. Attackers
 have no house.
@@ -141,6 +146,7 @@ npm run typecheck
 | `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
 | `src/zip.ts` | Makes the download |
 | `src/library.ts` | Sends an agent to study, and keeps its notes only if you agree |
+| `src/device-agents.ts` | Finds the agents you already made for Claude Code on this computer |
 | `src/orders.ts` | Checks finished work against the orders you gave the guard |
 | `src/demolisher.ts` | Tears down, waits, keeps copies and brings them back |
 | `src/controls.ts` | STOP, carry on, remove an agent, scrolls |

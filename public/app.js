@@ -239,7 +239,8 @@ const examples = [
 ]
 
 // Pass an agent's ID to edit it, or nothing to add a new one
-function openManager(id = null, message = '', goodAt = '') {
+// `ready` is an agent from this computer that fills in the form for you
+function openManager(id = null, message = '', goodAt = '', ready = null) {
   const agent = state.agents.get(id)
   const team = [...state.agents.values()].filter((other) => !other.bad && other.status !== 'exiled')
   const row = (label, small, selected, face, onclick) => {
@@ -258,17 +259,41 @@ function openManager(id = null, message = '', goodAt = '') {
       h('nav', {},
         team.map((other) => row(other.name, `${modelName(other.model)} · ★ ${other.stars}`, other.id === id, faceOf(other), () => openManager(other.id))),
         !replaying && row('Add an agent', 'It can do any job', !agent, h('span', { className: 'face plus' }, '+'), () => openManager())),
-      agentForm(agent, message, goodAt))
+      h('div', {},
+        !agent && !replaying && h('div', { className: 'row source' },
+          h('button', { type: 'button', className: ready ? '' : 'picked', onclick: () => openManager(null, '', goodAt) }, 'Make a new one'),
+          h('button', { type: 'button', className: ready ? 'picked' : '', onclick: () => openDeviceAgents(goodAt) }, 'Use one from this computer')),
+        agentForm(agent, message, goodAt, ready)))
   )
 }
 
-function agentForm(agent, message, goodAt) {
+// The agents you already made for Claude Code. You pick one, check the form, and only then it joins
+async function openDeviceAgents(goodAt) {
+  const list = h('div', { className: 'found' }, h('p', {}, 'Looking…'))
+  open(
+    h('h2', {}, 'Agents on this computer'),
+    h('p', {}, 'These are the agents you made for Claude Code. Your files are only read, never changed.'),
+    list,
+    h('p', { className: 'note' }, 'An agent brings its name, its model and the start of its instructions. Its tools and skills stay behind, and it starts with 10 stars like everyone else.'),
+    h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => openManager(null, '', goodAt) }, 'Make a new one instead'), closeButton())
+  )
+  try {
+    const found = await send('device-agents', {})
+    const here = new Set([...state.agents.values()].map(({ name }) => name))
+    list.replaceChildren(...(found.length ? found.map((ready) =>
+      h('button', { type: 'button', disabled: here.has(ready.name), onclick: () => openManager(null, '', goodAt, ready) },
+        h('b', {}, ready.name), h('small', {}, here.has(ready.name) ? 'Already joined, or was here before' : `${modelName(ready.model)} · ${ready.goodAt || 'No description'}`)))
+      : [h('p', {}, 'No agents found. Claude Code keeps them in the folder .claude/agents in your user folder.')]))
+  } catch (error) { list.replaceChildren(h('p', { className: 'error' }, error.message)) }
+}
+
+function agentForm(agent, message, goodAt, ready) {
   const locked = replaying
-  const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? '', placeholder: 'Write it like you would tell a person' })
+  const instructions = h('textarea', { name: 'style', maxLength: 600, rows: 5, disabled: locked, value: agent?.style ?? ready?.style ?? '', placeholder: 'Write it like you would tell a person' })
   const note = h('p', { className: 'saved', textContent: message })
   note.setAttribute('role', 'status')
   const problem = h('p', { className: 'error' })
-  const { picture, picks, look, model } = lookPicker(agent, locked)
+  const { picture, picks, look, model } = lookPicker(agent, locked, ready?.model)
   const form = h('form', {
     oninput: () => (note.textContent = ''),
     onsubmit: async (event) => {
@@ -287,13 +312,13 @@ function agentForm(agent, message, goodAt) {
       ? h('p', {}, h('b', {}, agent.name), `, owned by ${agent.owner}. It can plan, code or make pages, and is only allowed to do the job it gets in a project.`)
       : [
           h('div', { className: 'pair' },
-            h('label', {}, 'Name', h('input', { name: 'name', maxLength: 16, required: true })),
+            h('label', {}, 'Name', h('input', { name: 'name', maxLength: 16, required: true, value: ready?.name ?? '' })),
             h('label', {}, 'Owner', h('input', { name: 'owner', maxLength: 30, required: true, placeholder: 'A made-up name' }))),
           h('p', {}, 'It can plan, code or make pages. The agents pick who does what.')
         ],
     model,
     h('div', { className: 'look' }, picture, picks),
-    h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? goodAt, placeholder: 'For example: page design. It gets picked for that first' })),
+    h('label', {}, 'Good at (if you like)', h('input', { name: 'goodAt', maxLength: 80, disabled: locked, value: agent?.goodAt ?? ready?.goodAt ?? goodAt, placeholder: 'For example: page design. It gets picked for that first' })),
     h('label', {}, 'Instructions', instructions),
     !locked && h('div', { className: 'examples' }, h('small', {}, 'Add one of these, or write your own:'), examples.map((example) =>
       h('button', { type: 'button', onclick: () => { instructions.value = `${instructions.value.trim()} ${example}`.trim(); note.textContent = ''; instructions.focus() } }, example))),
@@ -362,7 +387,7 @@ function openLibrary(id) {
 
 // The agent and its house as they will look in the kingdom, with a list for each part
 const lookNames = { outfit: 'Outfit', hat: 'Hair or hat', skin: 'Skin', accessory: 'Extra' }
-function lookPicker(agent, locked) {
+function lookPicker(agent, locked, firstModel = usualModel) {
   const look = { ...lookOf(agent ?? { id: String(Math.random()) }) }
   const picture = h('canvas', {})
   picture.setAttribute('role', 'img')
@@ -379,7 +404,7 @@ function lookPicker(agent, locked) {
   home.setAttribute('role', 'img')
   const hint = h('small', {})
   const list = h('select', { name: 'model', disabled: locked, onchange: () => drawHouse() },
-    claudeModels.map(({ id, name }) => h('option', { value: id, selected: id === (agent?.model ?? usualModel) }, name)))
+    claudeModels.map(({ id, name }) => h('option', { value: id, selected: id === (agent?.model ?? firstModel) }, name)))
   const small = showHouse(home, list.value, outfitOf({ look }))
   function drawHouse() {
     const { hint: words, house } = claudeModels.find(({ id }) => id === list.value)
