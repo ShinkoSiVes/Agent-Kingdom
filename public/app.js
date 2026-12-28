@@ -3,7 +3,7 @@ import { lookOf, lookOptions, outfitOf } from './looks.js'
 import { showHouse, showPortrait } from './portrait.js'
 import { claudeModels, modelName, usualModel } from './claude-models.js'
 import { openMenu, setUpMenu, summary, updateMenu } from './menu.js'
-import { focus, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
+import { focus, greeting, onPicked, showEvent, showScrolls, wholeKingdom } from './world.js'
 
 const $ = (selector) => document.querySelector(selector)
 const dialog = $('#dialog')
@@ -691,6 +691,7 @@ source.addEventListener('connection', (message) => {
   drawPage()
 })
 setUpMenu(send)
+$('#greeting').textContent = greeting
 $('#mode').addEventListener('click', openMenu)
 
 // On small screens the side panels end above the request box, however tall it is

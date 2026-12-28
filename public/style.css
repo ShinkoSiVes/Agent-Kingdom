@@ -36,6 +36,7 @@ button:disabled { opacity: .5; cursor: default; }
 .bar h1 { font: 400 32px/1 "Jacquard 24", var(--title); }
 .bar nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 #mode { font-size: 17px; }
+#greeting { font: 400 20px/1 var(--title); color: var(--gold); }
 
 .panel { position: fixed; top: 66px; bottom: 116px; width: 290px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #agents { left: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -86,7 +87,7 @@ input::placeholder, textarea::placeholder { color: #929bbd; }
 
 .tag { position: absolute; left: 0; top: 0; pointer-events: auto; white-space: nowrap; }
 .name { padding: 1px 6px; font: 400 17px/1.2 var(--title); letter-spacing: .3px; background: #1b2138d9; border: 0; }
-.name.bad { background: #6b2486; }
+.name.bad { background: #6b2486; font-size: 14px; }
 .name.home { background: #fff3cfe6; color: var(--paper-ink); font-weight: 600; }
 .name.home.away { background: #1b2138b3; color: #c9cfe4; font-weight: 400; }
 .name[hidden] { display: none; }
