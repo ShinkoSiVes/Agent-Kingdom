@@ -1,16 +1,17 @@
 import { usualModel } from '../public/claude-models.js'
 import { jobs } from './jobs.ts'
-import type { Agent, KingdomEvent, Project, Review, Scroll } from './types.ts'
+import type { Agent, KingdomEvent, Orders, Project, Review, Scroll } from './types.ts'
 
 export interface State {
   agents: Map<string, Agent>
   projects: Map<string, Project>
   scrolls: Map<string, Scroll>
   reviews: Review[]
+  orders: Orders
 }
 
 export function emptyState(): State {
-  return { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [] }
+  return { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], orders: { guard: [], demolisher: { keepCopy: true, waitMinutes: 0 } } }
 }
 
 // The only place where state changes. The same events always give the same state
@@ -61,7 +62,13 @@ export function applyEvent(state: State, event: KingdomEvent): void {
       break
     }
     case 'project.status':
-      state.projects.get(event.projectId)!.status = event.status
+      Object.assign(state.projects.get(event.projectId)!, { status: event.status, kept: event.kept ?? false, ...(event.status === 'demolished' && { tearDownAt: null }) })
+      break
+    case 'project.doomed':
+      state.projects.get(event.projectId)!.tearDownAt = event.tearDownAt
+      break
+    case 'orders.changed':
+      state.orders = event.orders
       break
     case 'part.state':
       state.projects.get(event.projectId)!.parts[event.part] = { agentId: event.agentId, state: event.state }

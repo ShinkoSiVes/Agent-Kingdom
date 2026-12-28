@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { usualModel } from '../public/claude-models.js'
 import { makeKeys, signMessage, type Envelope } from './identity.ts'
 import { jobs, jobsThatFit } from './jobs.ts'
@@ -130,6 +130,9 @@ export class Registry {
   }
 
   private saveKeys(): void {
-    if (this.keyFile) writeFileSync(this.keyFile, JSON.stringify(Object.fromEntries(this.privateKeys), null, 2))
+    if (!this.keyFile) return
+    // Written next to it first, so a crash halfway never leaves half a key file
+    writeFileSync(`${this.keyFile}.new`, JSON.stringify(Object.fromEntries(this.privateKeys), null, 2))
+    renameSync(`${this.keyFile}.new`, this.keyFile)
   }
 }

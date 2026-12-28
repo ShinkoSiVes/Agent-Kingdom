@@ -95,7 +95,8 @@ export class RecordingModel implements Model {
 
   async ask(question: Ask): Promise<string> {
     const text = await this.inner.ask(question)
-    this.answers.push({ step: question.step, model: question.model, text })
+    // Orders for the guard are not part of a recording, because whoever plays it back has their own
+    if (question.step !== 'check-orders') this.answers.push({ step: question.step, model: question.model, text })
     writeFileSync(this.file, JSON.stringify({ ...this.about, answers: this.answers }, null, 2))
     return text
   }

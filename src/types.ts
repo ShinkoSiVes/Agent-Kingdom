@@ -109,6 +109,9 @@ export interface Project {
   needs: Job[]
   status: ProjectStatus
   blueprint: Blueprint | null
+  // When the demolisher comes, if you sent it and told it to wait. And whether a copy was kept
+  tearDownAt?: string | null
+  kept?: boolean
   // Who was given which job. The guard only takes work from the agent that has the job
   jobs: Record<string, Job>
   parts: { foundation: Part; walls: Part; interior: Part; server?: Part; package?: Part }
@@ -147,6 +150,12 @@ export interface Scroll {
   fields: Field[]
 }
 
+// Your standing orders for the two that are not agents
+export interface Orders {
+  guard: string[]
+  demolisher: { keepCopy: boolean; waitMinutes: number }
+}
+
 export interface Review {
   from: string
   about: string
@@ -170,7 +179,10 @@ export type KingdomEvent = { at: string; seq: number; why: string } & (
   | { type: 'request.checked'; request: string; verdict: 'ready' | 'hire' | 'limit' | 'vague' }
   | { type: 'project.opened'; project: Project }
   | { type: 'project.planned'; projectId: string; blueprint: Blueprint; size: Size }
-  | { type: 'project.status'; projectId: string; status: ProjectStatus }
+  | { type: 'project.status'; projectId: string; status: ProjectStatus; kept?: boolean }
+  | { type: 'project.doomed'; projectId: string; tearDownAt: string | null }
+  | { type: 'orders.changed'; orders: Orders }
+  | { type: 'orders.checked'; projectId: string; part: PartName; agentId: string; broken: RuleResult[] }
   | { type: 'part.state'; projectId: string; part: PartName; agentId: string | null; state: 'waiting' | 'working' | 'passed' | 'failed' }
   | { type: 'part.checked'; projectId: string; part: PartName; agentId: string; results: RuleResult[]; lied: boolean }
   | { type: 'scroll.opened'; scroll: Scroll }

@@ -69,8 +69,18 @@ A free agent is inside, with the lights on and smoke from the chimney. Whoever y
 working, and its house is dark, or studying in the library. The model never changes an agent's stars or who gets picked. Attackers
 have no house.
 
-The guard and the demolisher are not AI agents. They run on plain code, so nobody can talk the guard into
-giving stars, and the demolisher only tears down a building when you order it.
+## Orders for the guard and the demolisher
+
+These two are not agents. They have no stars and nobody can hire them, but you can give both of them orders
+from their cards.
+
+- **The guard** checks signatures, tests all work and moves the stars. That part is plain code, so nobody can
+  talk it into anything. You can add up to five orders in your own words, like "Every page needs a button that
+  clears everything". Code cannot read sentences, so Claude checks each finished part against them. That check
+  can only send work back. It can never give or take a star, so an agent that fools it gains nothing.
+- **The demolisher** tears down a finished building when you send it. You decide whether it keeps a copy first,
+  so you can bring the building back, and whether it waits a minute, an hour or a day so you can change your
+  mind. **Stop everyone** calls it off too.
 
 ## The library
 
@@ -131,6 +141,8 @@ npm run typecheck
 | `src/pack.ts`, `src/app-server.mjs` | Pack a finished app, and the small web server inside every packed app |
 | `src/zip.ts` | Makes the download |
 | `src/library.ts` | Sends an agent to study, and keeps its notes only if you agree |
+| `src/orders.ts` | Checks finished work against the orders you gave the guard |
+| `src/demolisher.ts` | Tears down, waits, keeps copies and brings them back |
 | `src/controls.ts` | STOP, carry on, remove an agent, scrolls |
 | `src/attacks.ts` | The three attacks |
 | `src/log.ts`, `src/state.ts` | Every event, saved in order. All state is rebuilt from it |
@@ -181,6 +193,7 @@ They found real holes. Each one is fixed and has a test in `test/cheats.test.ts`
   suits a class or a club, not thousands of people.
 - The guard runs the packed app with Node.js. It only reads the Dockerfile and does not run Docker.
 - An agent that loses all its stars could rejoin under a new name and start at 10.
+- Your own orders for the guard are read by Claude, which can miss something. The final look is still yours.
 - Notes from the library can be wrong or out of date, because the agent does not go online. You are the check.
 - Rules only catch what they cover, and owner names are typed in, not proven.
 - Agents pick whoever is good at a job first and then the most trusted, so a newcomer with no strengths listed waits longest.

@@ -58,7 +58,9 @@ export class Controls {
     const { status: before, bad, doing, job } = this.registry.get(agentId)
     if (before !== 'stopped' || bad) return
     const waiting = this.waitingForResume.get(agentId) ?? []
-    const status = !doing ? 'free' : job ? 'working' : 'studying'
+    // Someone who finished their part still belongs to the project until it is over
+    const inProject = [...this.log.state.projects.values()].some((project) => ['planning', 'building'].includes(project.status) && project.jobs[agentId])
+    const status = job && inProject ? 'working' : doing ? 'studying' : 'free'
     this.log.add({ type: 'agent.status', agentId, status, why: 'You let it carry on' })
     this.waitingForResume.delete(agentId)
     for (const carryOn of waiting) carryOn()

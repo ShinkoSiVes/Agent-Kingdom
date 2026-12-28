@@ -1,4 +1,4 @@
-import { applyEvent, describe, state, jobNames } from './state.js'
+import { applyEvent, clockTime, describe, state, jobNames } from './state.js'
 import { lookOf, lookOptions, outfitOf } from './looks.js'
 import { showHouse, showPortrait } from './portrait.js'
 import { claudeModels, modelName, usualModel } from './claude-models.js'
@@ -87,9 +87,16 @@ function openCheck({ verdict, why, jobs, missing, tooFew, notPossible, smaller }
 // ---------- Agent cards ----------
 
 const staff = {
-  guard: { name: 'Guard', short: 'Checks all work and gives stars', text: 'It checks every signature, tests all work, and is the only one that gives or takes stars. It runs on code and not on an AI, so nobody can talk it into anything.' },
-  demolisher: { name: 'Demolisher', short: 'Tears down when you say so', text: 'It deletes a finished project, and only when you order it: open a building and choose “Tear it down”. It runs on code, so it never decides anything by itself.' }
+  guard: {
+    name: 'Guard', short: 'Checks all work and gives stars', text: 'It checks every signature, tests all work, and is the only one that gives or takes stars. That part is code and not an AI, so nobody can talk it into anything. You can also tell it what to watch for.',
+    orders: () => state.orders.guard, open: openGuardOrders
+  },
+  demolisher: {
+    name: 'Demolisher', short: 'Tears down when you say so', text: 'It only comes when you send it: open a building and choose “Tear it down”.',
+    orders: () => [state.orders.demolisher.keepCopy ? 'Keep a copy first' : 'Delete everything', state.orders.demolisher.waitMinutes ? `Wait ${waitNames[state.orders.demolisher.waitMinutes]} first` : 'Start at once'], open: openDemolisherOrders
+  }
 }
+const waitNames = { 0: 'not at all', 1: '1 minute', 10: '10 minutes', 60: '1 hour', 1440: '1 day' }
 const openCards = new Set()
 const openIds = new Set()
 const isWaiting = (agent) => /^(Waiting|Standing)/.test(agent.doing)
@@ -108,14 +115,75 @@ function drawAgents() {
 
 // The guard and the demolisher are plain code, not AI agents: no stars, no model, and nobody can hire them
 function drawStaff(id) {
-  const { name, short, text } = staff[id]
+  const { name, short, text, orders, open: giveOrders } = staff[id]
   const face = h('span', { className: 'face' })
   face.style.background = outfitOf({ id })
   const card = h('details', { className: 'card', open: openCards.has(id) },
     h('summary', { onclick: () => (openCards.has(id) ? openCards.delete(id) : openCards.add(id)) }, face, h('span', {}, h('strong', {}, name), h('small', {}, short)), h('span', { className: 'pill' }, 'Not an AI')),
-    h('div', { className: 'card-body' }, h('p', {}, text)))
+    h('div', { className: 'card-body' }, h('p', {}, text),
+      orders().length > 0 && h('div', {}, h('small', {}, 'Your orders'), h('ul', { className: 'plan' }, orders().map((order) => h('li', {}, order)))),
+      h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => giveOrders() }, 'Give orders'))))
   card.dataset.id = id
   return card
+}
+
+// What the guard should watch for besides its own checks, in your own words
+function openGuardOrders() {
+  const problem = h('p', { className: 'error' })
+  const list = h('textarea', { rows: 5, readOnly: replaying, placeholder: 'One order per line, for example:\nNever ask people for their real name\nEvery page needs a button that clears everything' }, state.orders.guard.join('\n'))
+  open(
+    h('h2', {}, 'Orders for the guard'),
+    h('p', {}, 'The guard always checks signatures, tests the code and watches for lies. Here you add what else it must not let through.'),
+    h('form', {
+      onsubmit: async (event) => {
+        event.preventDefault()
+        try {
+          await send('guard-orders', { orders: list.value.split('\n').map((line) => line.trim()).filter(Boolean) })
+          dialog.close()
+        } catch (error) { problem.textContent = error.message }
+      }
+    },
+      h('label', {}, 'Also watch for (at most 5, one per line)', list),
+      h('p', { className: 'note' }, 'Code cannot understand your sentences, so Claude reads each finished part against them. It can only send work back. It can never give a star, so an agent gains nothing by fooling it.'),
+      replaying && h('p', { className: 'note' }, 'This is a recorded run, so orders are locked. Connect Claude to use them.'),
+      problem,
+      h('div', { className: 'row' }, !replaying && h('button', { type: 'submit', className: 'main' }, 'Give these orders'), closeButton()))
+  )
+}
+
+// How the demolisher does its work, and the copies it kept
+function openDemolisherOrders() {
+  const { keepCopy, waitMinutes } = state.orders.demolisher
+  const problem = h('p', { className: 'error' })
+  const copy = h('input', { type: 'checkbox', checked: keepCopy })
+  const pause = h('select', {}, Object.entries(waitNames).map(([minutes, name]) => h('option', { value: minutes, selected: Number(minutes) === waitMinutes }, minutes === '0' ? 'Start at once' : `Wait ${name}, so I can change my mind`)))
+  const act = (action, project, ready) => async () => {
+    try {
+      await send(action, { projectId: project.id })
+      await arrived(() => ready(state.projects.get(project.id)))
+      openDemolisherOrders()
+    } catch (error) { problem.textContent = error.message }
+  }
+  const copies = [...state.projects.values()].filter(({ status, kept }) => status === 'demolished' && kept)
+  open(
+    h('h2', {}, 'Orders for the demolisher'),
+    h('form', {
+      onsubmit: async (event) => {
+        event.preventDefault()
+        try {
+          await send('demolisher-orders', { keepCopy: copy.checked, waitMinutes: Number(pause.value) })
+          dialog.close()
+        } catch (error) { problem.textContent = error.message }
+      }
+    },
+      h('label', { className: 'remove' }, copy, 'Keep a copy before tearing down, so I can bring it back'),
+      h('label', {}, 'When I send it', pause),
+      copies.length > 0 && [h('h3', {}, 'Kept copies'), copies.map((project) => h('div', { className: 'part' }, h('b', {}, project.title), h('div', { className: 'row' },
+        h('button', { type: 'button', onclick: act('bring-back', project, ({ status }) => status === 'done') }, 'Bring it back'),
+        h('button', { type: 'button', className: 'danger', onclick: act('delete-copy', project, ({ kept }) => !kept) }, 'Delete the copy for good'))))],
+      problem,
+      h('div', { className: 'row' }, h('button', { type: 'submit', className: 'main' }, 'Give these orders'), closeButton()))
+  )
 }
 
 function drawCard(agent) {
@@ -531,6 +599,9 @@ function openProject(id) {
   open(
     h('h2', {}, project.title),
     h('p', {}, `You asked for: ${project.request}`),
+    project.tearDownAt && h('div', { className: 'result through' }, h('b', {}, `The demolisher comes at ${clockTime(project.tearDownAt)}`), h('div', { className: 'row' },
+      h('button', { type: 'button', className: 'main', onclick: () => { press('spare', { projectId: id })(); dialog.close() } }, 'Keep the building'),
+      h('button', { type: 'button', className: 'danger', onclick: () => { press('demolish-now', { projectId: id })(); dialog.close() } }, 'Tear it down now'))),
     project.status === 'done' && appFrame(id),
     project.status === 'done' && project.parts.package?.state === 'passed' && h('div', { className: 'result' },
       h('b', {}, 'Ready to go online'),
@@ -541,7 +612,7 @@ function openProject(id) {
     h('ul', {}, Object.entries(project.parts).map(([part, { agentId, state: partState }]) =>
       h('li', {}, `${partNames[part]}: ${agentId ? state.agents.get(agentId).name : 'nobody yet'}, ${partState}`))),
     checks.length > 0 && h('details', { className: 'fold', open: checks.some((check) => !check.passed) }, h('summary', {}, `The guard's checks: ${checks.filter((check) => check.passed).length} of ${checks.length} passed`), h('ul', {}, checks.map((check) => h('li', {}, `${check.passed ? 'Passed' : 'Failed'}: ${check.text}`)))),
-    h('div', { className: 'row' }, closeButton(), project.status === 'done' && h('button', { type: 'button', className: 'danger', onclick: () => confirmDemolish(project) }, 'Tear it down'))
+    h('div', { className: 'row' }, closeButton(), project.status === 'done' && !project.tearDownAt && h('button', { type: 'button', className: 'danger', onclick: () => confirmDemolish(project) }, 'Tear it down'))
   )
 }
 
@@ -561,11 +632,13 @@ function changeForm(project) {
 }
 
 function confirmDemolish(project) {
+  const { keepCopy, waitMinutes } = state.orders.demolisher
   open(
     h('h2', {}, `Tear down ${project.title}?`),
-    h('p', {}, 'The demolisher deletes the project and its files. This cannot be undone. The history keeps a line saying it was here, and the agents keep their stars.'),
+    h('p', {}, `${waitMinutes ? `The demolisher waits ${waitNames[waitMinutes]} first, and you can stop it until then.` : 'The demolisher starts at once.'} ${keepCopy ? 'It keeps a copy, so you can bring the building back.' : 'It deletes the project and its files. This cannot be undone.'} The agents keep their stars.`),
     h('div', { className: 'row' },
-      h('button', { type: 'button', className: 'danger', onclick: () => { press('demolish', { projectId: project.id })(); dialog.close() } }, 'Delete the project'),
+      h('button', { type: 'button', className: 'danger', onclick: () => { press('demolish', { projectId: project.id })(); dialog.close() } }, keepCopy ? 'Send the demolisher' : 'Delete the project'),
+      h('button', { type: 'button', onclick: openDemolisherOrders }, 'Change its orders'),
       closeButton('Keep it'))
   )
 }

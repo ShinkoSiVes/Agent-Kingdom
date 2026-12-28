@@ -1,7 +1,7 @@
 import { usualModel } from './claude-models.js'
 
 // The browser's own copy of the kingdom, rebuilt from the same events the server writes
-export const state = { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], checks: new Map() }
+export const state = { agents: new Map(), projects: new Map(), scrolls: new Map(), reviews: [], checks: new Map(), orders: { guard: [], demolisher: { keepCopy: true, waitMinutes: 0 } } }
 
 export const jobNames = { plan: 'Planning', code: 'Coding', 'front-end': 'Making pages', backend: 'Building the server', deploy: 'Packing the app' }
 
@@ -22,13 +22,18 @@ export function applyEvent(event) {
     case 'review.posted': state.reviews.push(event.review); break
     case 'project.opened': state.projects.set(event.project.id, structuredClone(event.project)); break
     case 'project.planned': Object.assign(project, { blueprint: event.blueprint, title: event.blueprint.title, size: event.size }); break
-    case 'project.status': project.status = event.status; break
+    case 'project.status': Object.assign(project, { status: event.status, kept: event.kept ?? false, ...(event.status === 'demolished' && { tearDownAt: null }) }); break
+    case 'project.doomed': project.tearDownAt = event.tearDownAt; break
+    case 'orders.changed': state.orders = event.orders; break
     case 'part.state': project.parts[event.part] = { agentId: event.agentId, state: event.state }; break
     case 'part.checked': state.checks.set(`${event.projectId}/${event.part}`, event.results); break
     case 'scroll.opened': state.scrolls.set(event.scroll.id, event.scroll); break
     case 'scroll.answered': state.scrolls.delete(event.scrollId); break
   }
 }
+
+// The moment the demolisher comes, on your own clock
+export const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 const nameOf = (id) => state.agents.get(id)?.name ?? 'Someone'
 
@@ -74,6 +79,9 @@ export function describe(event) {
     }[event.status] ?? null
     case 'part.state': return event.part === 'foundation' && event.state === 'passed' ? { text: 'The foundation is done', tone: 'good' } : null
     case 'part.checked': return { text: `The guard ${event.results.every((r) => r.passed) ? 'passed' : 'failed'} ${who}'s ${partWords[event.part] ?? 'work'}`, tone: event.results.every((r) => r.passed) ? 'good' : 'trouble' }
+    case 'project.doomed': return { text: event.tearDownAt ? `${project.title} comes down at ${clockTime(event.tearDownAt)}` : `${project.title} stays`, tone: 'you' }
+    case 'orders.changed': return { text: 'You gave new orders', tone: 'you' }
+    case 'orders.checked': return event.broken.length ? { text: `The guard sent ${who}'s ${partWords[event.part] ?? 'work'} back: it breaks your orders`, tone: 'trouble' } : { text: `The guard checked your orders on the ${partWords[event.part] ?? 'work'}`, tone: 'good' }
     case 'scroll.opened': return { text: `${who} needs a decision from you`, tone: 'you' }
     case 'scroll.answered': return { text: 'The scroll was answered', tone: 'you' }
     case 'attack.started': return { text: `${who} started an attack`, tone: 'trouble' }
