@@ -47,7 +47,7 @@ function holidayOn(date) {
 // ---------- What stands around the plaza ----------
 
 const big = [-6.8, 8.2]
-const second = [6.4, 6.9]
+const second = [5.8, 10.8]
 const spots = [[-8.9, 8.7], [-5.2, 6.7], [-4.2, 8.3], [4.6, 7.6], [8, 6.3], [7.4, 10.6], [-5.9, 17.6], [4.6, 19.2]]
 
 // Moves a drawn model to its place
@@ -154,8 +154,10 @@ function lights(parent, bulbs, lanterns) {
   const parts = [[], []]
   draw(parent, posts.flatMap(([x, z]) => [[[x, 0, z], [0.22, 3.8, 0.22], '#6b4526'], [[x, 3.8, z], [0.36, 0.2, 0.36], '#8d5a2f']]))
   const count = lanterns ? 7 : 13
+  const rope = []
   posts.forEach(([x, z], side) => {
     const [toX, toZ] = posts[(side + 1) % 4]
+    for (let i = 0; i <= 80; i++) rope.push([[x + (toX - x) * i / 80, 3.66 - Math.sin(i / 80 * Math.PI) * 0.9, z + (toZ - z) * i / 80], [0.13, 0.08, 0.13], '#4a3526'])
     for (let i = 1; i < count; i++) {
       const part = i / count
       const hang = 3.7 - Math.sin(part * Math.PI) * 0.9
@@ -163,6 +165,7 @@ function lights(parent, bulbs, lanterns) {
       parts[i % 2].push([[x + (toX - x) * part, hang - size[1], z + (toZ - z) * part], size, bulbs[(i + side) % bulbs.length]])
     }
   })
+  draw(parent, rope).castShadow = false
   const [one, two] = parts.map((list) => {
     const mesh = draw(parent, list)
     mesh.castShadow = false
@@ -203,7 +206,7 @@ function fireworks(parent) {
   const sparks = 44
   const bursts = Array.from({ length: 4 }, (_, i) => ({ wait: i * 0.8, x: 0, z: 0, round: -1 }))
   const rays = Array.from({ length: sparks }, () => new THREE.Vector3().randomDirection().multiplyScalar(3 + Math.random() * 1.5))
-  return pixels(parent, bursts.length * sparks, 2, (i) => colors[Math.floor(i / sparks) + (i % 3 ? 0 : 1)], (spots, time) => bursts.forEach((burst, b) => {
+  return pixels(parent, bursts.length * sparks, 3, (i) => colors[Math.floor(i / sparks) + (i % 3 ? 0 : 1)], (spots, time) => bursts.forEach((burst, b) => {
     const round = Math.floor((time + burst.wait) / 3.2)
     if (round !== burst.round) Object.assign(burst, { round, x: Math.random() * 34 - 22, z: Math.random() * 22 - 14 })
     const age = (time + burst.wait) % 3.2

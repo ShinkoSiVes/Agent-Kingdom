@@ -414,6 +414,8 @@ const homes = {
 }
 const litWindow = new THREE.MeshBasicMaterial({ color: '#ffd76a' })
 const darkWindow = new THREE.MeshLambertMaterial({ color: '#2b3350' })
+// How many puffs one chimney has in the air at once
+const puffs = 7
 
 export class Home {
   // The door has the color of the agent's clothes
@@ -441,11 +443,20 @@ export class Home {
     draw(this.group, parts)
     // Windows are drawn white, so their material alone decides whether the light is on
     this.windows = draw(this.group, windows.map(([position, size]) => [position, size, '#ffffff']))
-    this.smoke = [0, 1, 2].map(() => box(this.group, [-w / 4, chimney, -d / 4], [0.5, 0.5, 0.5], '#e9ebf0'))
-    this.chimney = chimney
+    // Every puff has its own material, so each one can fade on its own
+    this.smoke = Array.from({ length: puffs }, () => {
+      const puff = box(this.group, [0, 0, 0], [1, 1, 1], new THREE.MeshLambertMaterial({ color: '#dfe3ec', transparent: true, depthWrite: false }))
+      puff.castShadow = puff.receiveShadow = false
+      return puff
+    })
+    this.group.addEventListener('removed', () => this.smoke.forEach((puff) => puff.material.dispose()))
+    this.mouth = [-w / 4, chimney, -d / 4]
+    // So the houses do not all puff at the same moment
+    this.phase = Math.random() * 10
     this.height = (tower ? 11.8 : top + 2.6) * 0.62
     this.falling = false
     this.time = 0
+    this.placeSmoke()
     this.setHome(true)
   }
 
@@ -463,10 +474,20 @@ export class Home {
   update(seconds) {
     if (this.falling) this.group.scale.y = Math.max(0.01, this.group.scale.y - seconds * 0.7)
     this.time += seconds
+    this.placeSmoke()
+  }
+
+  // Small and thick at the mouth, then bigger, thinner and blown to one side
+  placeSmoke() {
+    const [x, y, z] = this.mouth
     this.smoke.forEach((puff, i) => {
-      const age = (this.time * 0.35 + i / 3) % 1
-      puff.position.y = this.chimney + 0.3 + age * 2.4
-      puff.scale.setScalar(0.35 + age * 0.4)
+      const age = (this.time * 0.22 + this.phase + i / puffs) % 1
+      const sway = Math.sin(this.time * 1.3 + i * 2.4) * 0.28 * age
+      const drift = age * age * 2.6
+      puff.position.set(x + drift + sway, y + 0.15 + age * 3.4, z - drift * 0.6 + sway * 0.5)
+      puff.scale.setScalar(0.4 + age * 0.85 + (i % 3) * 0.08)
+      puff.rotation.set(age * (i % 2 ? 1.1 : -0.9), i + age * 1.4, 0)
+      puff.material.opacity = Math.min(1, age * 9) * (1 - age) ** 1.2 * 0.85
     })
   }
 }
